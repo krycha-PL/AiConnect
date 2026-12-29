@@ -1,0 +1,520 @@
+﻿<!DOCTYPE html>
+<html lang="pl"><head><meta charset="UTF-8"><title>AI Studio 64GB</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
+body { background: #060f07; color: #e2f5e4; min-height: 100vh; padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+button, a.btn { transition: transform 0.1s ease, background 0.2s; cursor: pointer; border: none; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; font-weight: bold; border-radius: 6px; }
+button:active, a.btn:active { transform: scale(0.93); filter: brightness(1.2); }
+.neon { background: #26d935; color: #041205; }
+.neon:hover { background: #32eb42; box-shadow: 0 0 20px rgba(38,217,53,0.4); }
+.box { background: #0b190d; border: 1px solid #1b3d1f; border-radius: 10px; padding: 18px; }
+.dark-btn { background: #0b190d; border: 1px solid #26d935; color: #26d935; padding: 10px 16px; }
+input, select, textarea { background: #040a05; border: 1px solid #1f4724; color: #fff; padding: 10px; border-radius: 6px; outline: none; }
+.btn-outline {
+    background: #0f1c12 !important;
+    color: #4ade80 !important;
+    border: 1px solid #26d935 !important;
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: 0.15s;
+}
+.btn-outline:hover {
+    background: #172e1d !important;
+    color: #ffffff !important;
+}
+</style></head><body>
+
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <div style="display:flex; gap:10px; align-items:center;">
+        <input id="username" placeholder="Login" style="width:140px;">
+        <input id="password" type="password" placeholder="Hasło" style="width:160px;">
+        <button onclick="auth('login')" class="neon" style="padding:10px 20px;">ZALOGUJ</button>
+        <button onclick="auth('register')" class="dark-btn">Rejestracja</button>
+    </div>
+    <div id="user-info" style="color:#26d935; font-weight:bold;">Niezalogowany</div>
+</div>
+
+<!-- PANEL ADMINISTRATORA OP (/op123) -->
+<div id="admin-panel" class="box" style="display:none; flex-direction:column; gap:14px; border-color:#26d935;">
+    <span style="color:#26d935; font-weight:bold;">👑 PANEL OP (/op123) — KONFIGURACJA SERVER.TXT ORAZ KREDYTY</span>
+    <div style="display:flex; flex-wrap:wrap; gap:16px;">
+        <div style="flex:1; min-width:260px; display:flex; flex-direction:column; gap:8px;">
+            <label style="font-size:12px; color:#a1a1aa;">Plik server.txt (Adres IP serwera):</label>
+            <div style="display:flex; gap:8px;">
+                <input id="server-txt-input" style="flex:1;" placeholder="np. 192.168.1.50:8000">
+                <button onclick="saveServerTxt()" class="neon" style="padding:0 18px;">Zapisz IP</button>
+            </div>
+        </div>
+        <div style="flex:2; min-width:300px; display:flex; flex-direction:column; gap:8px;">
+            <label style="font-size:12px; color:#a1a1aa;">Kredyty (<b>0</b> = ∞, <b>-0</b> = reset do 0, lub <b>(model{10}[inny{-5}])</b>):</label>
+            <div style="display:flex; gap:8px;">
+                <input id="grant-user" placeholder="Login użytkownika" style="width:160px;">
+                <input id="grant-spec" placeholder="np. 0 lub (qwen2.5{15}[MojBot{5}])" style="flex:1;">
+                <button onclick="grantCredits()" class="neon" style="padding:0 18px;">Nadaj kredyty</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="box" style="display:flex; flex-direction:column; gap:14px;">
+    <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <span style="color:#26d935; font-weight:bold;">PRZESTRZEŃ ROBOCZA:</span>
+            <select id="project-select" onchange="selectProject(this.value)"><option value="">-- Wybierz projekt --</option></select>
+            <button onclick="newProject()" class="neon" style="padding:8px 14px;">+ Nowy</button>
+            <select id="model-select"></select>
+            <select id="agent-select"><option value="">Domyślny Asystent</option></select>
+            <select id="lang-select" style="border-color:#26d935; font-weight:bold;">
+                <option value="auto">🌐 Język: Auto</option>
+                <option value="pl">🇵🇱 Polski</option>
+                <option value="en">🇬🇧 Angielski</option>
+                <option value="us">🇺🇸 Amerykański</option>
+                <option value="de">🇩🇪 Niemiecki</option>
+                <option value="es">🇪🇸 Hiszpański</option>
+            </select> <button class="btn-outline" onclick="loadModels()" title="Odśwież modele">🔄</button>
+            <button class="btn-outline" onclick="runBuild()" title="Kompiluj projekt do .jar lub .exe">🔨 Build</button>
+            <select id="git-versions-select" onchange="restoreGitVersion(this.value)" style="max-width:165px; font-size:12px;">
+                <option value="">🕒 Wersje (Git)</option>
+            </select>
+            <button class="btn-outline" onclick="downloadGitVersion()" title="Pobierz wybraną wersję projektu jako ZIP">⬇ ZIP wersji</button>
+            <button class="btn-outline" style="border-color:#26d935; color:#4ade80;" onclick="openVerifyModal()" title="Sprawdź kod w świeżej sesji AI (3 poziomy)">🔍 Sprawdź</button>
+            <button class="btn-outline" onclick="openGithubModal()" title="Połącz z prywatnym repozytorium GitHub">🐙 GitHub</button>
+            <button id="self-improve-btn" class="btn-outline" style="display:none; border-color:#a855f7; color:#d8b4fe;" onclick="runSelfImprove()">🧬 Samoulepsz AI</button>
+
+        </div>
+        <button id="publish-btn" onclick="togglePublish()" class="neon" style="padding:8px 16px; display:none;">Opublikuj w Społeczności</button>
+    </div>
+
+    <div style="display:flex; gap:12px; height:460px; margin-bottom:10px;">
+        <div id="chat-box" style="flex:1.2; height:100%; overflow-y:auto; margin-bottom:0;"></div>
+        <div id="editor-panel" style="flex:1; display:flex; flex-direction:column; background:#090c0a; border:1px solid #1f3324; border-radius:8px; padding:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:4px; flex-wrap:wrap;">
+                <select id="project-file-select" onchange="loadEditorFile(this.value)" style="flex:1; min-width:140px; font-size:12px;"><option value="">-- Pliki i foldery projektu --</option></select>
+                <button class="btn-outline" onclick="createNewFolder()" style="padding:4px 8px; font-size:11px;" title="Nowy folder">📁+ Folder</button>
+                <button class="btn-outline" onclick="createNewFile()" style="padding:4px 8px; font-size:11px;" title="Nowy plik">📄+ Plik</button>
+                <button onclick="saveEditorFile()" style="padding:4px 8px; font-size:11px;">💾 Zapisz</button>
+                <button class="btn-outline" onclick="downloadEditorFile()" style="padding:4px 8px; font-size:11px;" title="Pobierz ten plik na dysk">⬇ Pobierz</button>
+            </div>
+            <textarea id="code-editor" placeholder="Wybierz plik z listy powyżej lub utwórz nowy plik/folder, aby edytować kod wspólnie z AI..." style="flex:1; width:100%; background:#050706; color:#a7f3d0; font-family:monospace; font-size:12px; border:1px solid #1a291e; border-radius:6px; padding:8px; resize:none;"></textarea>
+        </div>
+    </div>
+
+    <div style="display:flex; gap:10px;">
+        <input type="file" id="file-upload-input" style="display:none;" onchange="uploadProjectFile(this)"><button onclick="document.getElementById('file-upload-input').click()" class="dark-btn" title="Prześlij plik do projektu">📎 Wgraj plik</button><input id="chat-input" placeholder="Napisz pytanie, zamów plugin, resource pack lub model 3D..." style="flex:1;" onkeydown="if(event.key==='Enter') sendMessage()">
+        <button onclick="sendMessage()" id="send-btn" class="neon" style="padding:0 28px;">WYŚLIJ</button>
+    </div>
+</div>
+
+<div class="box" style="display:flex; flex-direction:column; gap:14px;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="color:#26d935; font-weight:bold;">AGENCI I KONFIGURACJA</span>
+        <div style="display:flex; gap:8px;">
+            <button onclick="document.getElementById('ag-list').style.display='grid'; document.getElementById('ag-cfg').style.display='none';" class="neon" style="padding:8px 16px;">Agenci</button>
+            <button onclick="document.getElementById('ag-list').style.display='none'; document.getElementById('ag-cfg').style.display='flex';" class="dark-btn">Konfiguracja</button>
+        </div>
+    </div>
+    <div id="ag-list" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px;"></div>
+    <div id="ag-cfg" style="display:none; flex-direction:column; gap:10px; max-width:500px;">
+        <input type="hidden" id="edit-ag-id">
+        <input id="ag-name" placeholder="Nazwa Agenta">
+        <input id="ag-desc" placeholder="Krótki opis">
+        <div style="display:flex; gap:10px;">
+            <select id="ag-model" style="flex:1;"></select>
+            <select id="ag-think" style="flex:1;"><option value="automatyczny">Myślenie: Automatyczny</option><option value="płytki">Myślenie: Płytki</option><option value="średni">Myślenie: Średni</option><option value="głęboki">Myślenie: Głęboki</option></select>
+        </div>
+        <label style="display:flex; align-items:center; gap:10px; cursor:pointer;"><input type="checkbox" id="ag-net" style="width:18px; height:18px; accent-color:#26d935;"> 🌐 Dostęp do internetu podczas pracy</label>
+        <textarea id="ag-prompt" rows="3" placeholder="Instrukcja systemowa..."></textarea>
+        <button onclick="saveAgent()" class="neon" style="padding:10px;">ZAPISZ AGENTA</button>
+    </div>
+</div>
+
+<div class="box" style="display:flex; flex-direction:column; gap:12px;">
+    <span style="color:#26d935; font-weight:bold;">SPOŁECZNOŚĆ (Przewijaj w prawo ➔)</span>
+    <div id="published-list" style="display:flex; flex-direction:row; gap:16px; overflow-x:auto; padding-bottom:10px;"></div>
+</div>
+<script>
+let token = localStorage.getItem("token"), username = localStorage.getItem("username"), isAdmin = localStorage.getItem("isAdmin") === "true", credits = localStorage.getItem("credits") || "", allProjects = [], allAgents = [], currentProjId = null;
+if (token) initAll();
+
+async function api(url, method="GET", body=null) {
+    const h = { "Content-Type": "application/json" }; if (token) h["Authorization"] = "Bearer " + token;
+    const r = await fetch(url, { method, headers: h, body: body ? JSON.stringify(body) : null });
+    if (r.status === 401) { localStorage.clear(); token = null; document.getElementById("user-info").innerText = "Zaloguj się u góry!"; throw new Error("401"); }
+    if (!r.ok) { const e = await r.json(); alert(e.detail || "Błąd"); throw new Error(e.detail); }
+    return r.json();
+}
+
+async function auth(type) {
+    const u = document.getElementById("username").value, p = document.getElementById("password").value;
+    if (type === "register") { await api("/api/register", "POST", { username: u, password: p }); alert("Konto utworzone! Kliknij ZALOGUJ."); }
+    else {
+        const d = await api("/api/login", "POST", { username: u, password: p });
+        token = d.token; username = d.username; isAdmin = d.is_admin; credits = d.credits;
+        localStorage.setItem("token", token); localStorage.setItem("username", username); localStorage.setItem("isAdmin", isAdmin); localStorage.setItem("credits", credits);
+        initAll();
+    }
+}
+
+function updateCreditsDisplay() {
+    const cLabel = (isAdmin || credits === "0") ? "∞ (Infinity)" : (credits === "-0" || !credits ? "0 zapytań" : credits);
+    document.getElementById("user-info").innerHTML = `👤 ${username} | Kredyty: <b>${cLabel}</b> <button onclick="localStorage.clear(); location.reload();" style="background:none; color:#f87171; margin-left:10px;">Wyloguj</button>`;
+}
+
+async function initAll() {
+    updateCreditsDisplay(); loadModels();
+    if (isAdmin) {
+        document.getElementById("admin-panel").style.display = "flex";
+        const st = await api("/api/admin/server_txt");
+        document.getElementById("server-txt-input").value = st.content;
+    }
+    await loadModels(); await loadAgents(); await loadProjects(); await loadPublished();
+}
+
+async function saveServerTxt() {
+    await api("/api/admin/server_txt", "POST", { content: document.getElementById("server-txt-input").value });
+    alert("Zapisano adres w C:\\AI_System\\server.txt!");
+}
+
+async function grantCredits() {
+    await api("/api/admin/credits", "POST", { target_username: document.getElementById("grant-user").value, credits_spec: document.getElementById("grant-spec").value });
+    alert("Kredyty zostały przydzielone!");
+}
+
+async function loadModels() {
+    const d = await api("/api/models");
+    let map = {};
+    if (credits && credits !== "0" && credits !== "-0") {
+        for (const m of credits.matchAll(/([a-zA-Z0-9._-]+)\{(-?\d+)\}/g)) map[m.at(1)] = m.at(2);
+    }
+    [document.getElementById("model-select"), document.getElementById("ag-model")].forEach(s => {
+        const prev = s.value;
+        s.innerHTML = d.models.length ? "" : "<option value=''>Brak plików w models</option>";
+        d.models.forEach(m => {
+            const clean = m.replace("[AI] ", "").replace("[DC] ", "").trim();
+            const left = (isAdmin || credits === "0") ? "∞" : (map[clean] !== undefined ? map[clean] : "0");
+            s.innerHTML += `<option value="${m}">${m} [zapytań: ${left}]</option>`;
+        });
+        if (prev) s.value = prev;
+    });
+}
+
+async function loadProjects() {
+    allProjects = await api("/api/projects");
+    const s = document.getElementById("project-select");
+    s.innerHTML = '<option value="">-- Wybierz projekt --</option>';
+    allProjects.forEach(p => s.innerHTML += `<option value="${p.id}">${p.is_published ? "🌍 " : "📁 "}${p.title}</option>`);
+    if (currentProjId) s.value = currentProjId;
+}
+
+async function newProject() {
+    const t = prompt("Nazwa projektu:"); if (!t) return;
+    const p = await api("/api/projects", "POST", { title: t, model_name: document.getElementById("model-select").value });
+    currentProjId = p.id; await loadProjects(); selectProject(p.id);
+}
+
+async function selectProject(id) {
+    currentProjId = id ? parseInt(id) : null;
+    if (currentProjId) allProjects = await api("/api/projects");
+    const p = allProjects.find(x => x.id === currentProjId);
+    const btn = document.getElementById("publish-btn");
+    if (!p) { btn.style.display = "none"; document.getElementById("chat-box").innerHTML = ""; return; }
+    btn.style.display = "inline-flex"; btn.innerText = p.is_published ? "Cofnij publikację" : "Opublikuj w Społeczności";
+    renderChat(JSON.parse(p.messages_json || "[]")); refreshProjectWorkspace();
+}
+
+function renderChat(msgs) {
+    const b = document.getElementById("chat-box"); b.innerHTML = "";
+    msgs.forEach(m => {
+        const u = m.role === "user";
+        let files = (m.files && m.files.length) ? `<div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">` + m.files.map(f => `<a href="/api/projects/${currentProjId}/files/${encodeURIComponent(f)}" download="${f}" class="btn neon" style="padding:6px 12px; font-size:12px;">⬇ Pobierz ${f}</a>`).join("") + `</div>` : "";
+        b.innerHTML += `<div style="display:flex; justify-content:${u ? 'flex-end' : 'flex-start'};"><div style="max-width:75%; padding:12px 16px; border-radius:10px; background:${u ? '#26d935' : '#0b190d'}; color:${u ? '#041205' : '#e2f5e4'}; border:1px solid #1b3d1f; white-space:pre-wrap; font-size:14px;"><b>${u ? 'Ty:' : 'AI:'}</b>\n${m.content}${files}</div></div>`;
+    });
+    b.scrollTop = b.scrollHeight;
+}
+
+async function uploadProjectFile(input) {
+    if (!currentProjId) { input.value = ""; return alert("Najpierw wybierz lub utwórz projekt (+ Nowy)!"); }
+    if (!input.files || !input.files.length) return;
+    const fd = new FormData();
+    fd.append("file", input.files[0]);
+    const res = await fetch(`/api/projects/${currentProjId}/upload`, {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + token },
+        body: fd
+    });
+    input.value = "";
+    if (!res.ok) return alert("Błąd przesyłania pliku");
+    const data = await res.json();
+    renderChat(data.history);
+    await loadProjects();
+}
+
+async function sendMessage() {
+    if (!currentProjId) return alert("Wybierz lub utwórz projekt (+ Nowy)!");
+    const inp = document.getElementById("chat-input"), m = inp.value.trim();
+    if (!m) return;
+    inp.value = "";
+    const btn = document.getElementById("send-btn");
+    btn.innerText = "...";
+    btn.disabled = true;
+    const p = allProjects.find(x => x.id === currentProjId);
+    let curMsgs = p ? JSON.parse(p.messages_json || "[]") : [];
+    curMsgs.push({ role: "user", content: m });
+    renderChat([...curMsgs, { role: "assistant", content: "⏳ AI generuje odpowiedź..." }]);
+    try {
+        const r = await api(`/api/projects/${currentProjId}/chat`, "POST", {
+            message: m,
+            model_name: document.getElementById("model-select").value,
+            agent_id: document.getElementById("agent-select").value || null, language: document.getElementById("lang-select").value
+        });
+        credits = r.credits;
+        localStorage.setItem("credits", credits);
+        updateCreditsDisplay();
+        renderChat(r.history);
+        await loadProjects();
+    } catch (e) {
+        renderChat([...curMsgs, { role: "assistant", content: "❌ Błąd: " + e.message }]);
+    } finally {
+        btn.innerText = "WYŚLIJ";
+        btn.disabled = false;
+    }
+}
+
+async function loadAgents() {
+    allAgents = await api("/api/agents");
+    const s = document.getElementById("agent-select"), g = document.getElementById("ag-list");
+    s.innerHTML = '<option value="">Domyślny Asystent</option>'; g.innerHTML = "";
+    allAgents.forEach(a => {
+        s.innerHTML += `<option value="${a.id}">${a.name}</option>`;
+        g.innerHTML += `<div onclick="editAgent(${a.id})" class="box" style="cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; min-height:140px;"><div><b style="color:#26d935;">🤖 ${a.name}</b><p style="font-size:12px; color:#a1a1aa; margin-top:4px;">${a.description || ''}</p></div><span style="font-size:11px; color:#26d935;">Tryb: ${a.thinking_mode} | ${a.use_internet ? '🌐 Sieć' : 'Offline'}</span></div>`;
+    });
+}
+
+function editAgent(id) {
+    const a = allAgents.find(x => x.id === id); if (!a) return;
+    document.getElementById("edit-ag-id").value = a.id; document.getElementById("ag-name").value = a.name; document.getElementById("ag-desc").value = a.description; document.getElementById("ag-model").value = a.model_name; document.getElementById("ag-think").value = a.thinking_mode; document.getElementById("ag-net").checked = a.use_internet; document.getElementById("ag-prompt").value = a.system_prompt;
+    document.getElementById('ag-list').style.display='none'; document.getElementById('ag-cfg').style.display='flex';
+}
+
+async function saveAgent() {
+    const idV = document.getElementById("edit-ag-id").value;
+    await api("/api/agents", "POST", { id: idV ? parseInt(idV) : null, name: document.getElementById("ag-name").value, description: document.getElementById("ag-desc").value, model_name: document.getElementById("ag-model").value, thinking_mode: document.getElementById("ag-think").value, use_internet: document.getElementById("ag-net").checked, system_prompt: document.getElementById("ag-prompt").value });
+    document.getElementById("edit-ag-id").value = ""; await loadAgents();
+    document.getElementById('ag-list').style.display='grid'; document.getElementById('ag-cfg').style.display='none';
+}
+
+async function togglePublish() { await api(`/api/projects/${currentProjId}/publish`, "POST"); await loadProjects(); selectProject(currentProjId); await loadPublished(); }
+
+async function loadPublished() {
+    const items = await api("/api/published"), l = document.getElementById("published-list");
+    l.innerHTML = items.length ? "" : "<span style='color:#71717a;'>Brak opublikowanych prac.</span>";
+    items.forEach(p => {
+        l.innerHTML += `<div class="box" style="min-width:260px; flex-shrink:0; display:flex; flex-direction:column; justify-content:space-between; gap:12px;"><div><h3 style="color:#26d935;">${p.title}</h3><p style="font-size:12px; color:#a1a1aa;">Autor: ${p.author_name}</p></div><div style="display:flex; gap:8px;"><a href="/api/published/${p.id}/download_zip" download="${p.title}.zip" class="btn dark-btn" style="flex:1; font-size:12px;">⬇ ZIP</a><button onclick="dupWork(${p.id})" class="neon" style="flex:1; padding:8px; font-size:12px;">📋 Duplikuj</button></div></div>`;
+    });
+}
+
+async function dupWork(id) { const c = await api(`/api/published/${id}/duplicate`, "POST"); await loadProjects(); selectProject(c.id); }
+loadPublished();
+
+
+
+async function refreshProjectWorkspace() {
+    if (!currentProjId) return;
+    try {
+        const res = await api(`/api/projects/${currentProjId}/tree`);
+        const sel = document.getElementById("project-file-select");
+        const cur = sel.value;
+        let opts = `<option value="">-- Pliki (${res.files.length}) | Foldery (${res.folders.length}) --</option>`;
+        res.folders.forEach(fld => { opts += `<option disabled>📁 ${fld}/</option>`; });
+        res.files.forEach(f => { opts += `<option value="${f}">📄 ${f}</option>`; });
+        sel.innerHTML = opts;
+        if (cur && res.files.includes(cur)) sel.value = cur;
+
+        const gitRes = await api(`/api/projects/${currentProjId}/git_history`);
+        const gSel = document.getElementById("git-versions-select");
+        gSel.innerHTML = `<option value="">🕒 Wersje (${gitRes.commits.length})</option>` +
+            gitRes.commits.map(c => `<option value="${c.hash}">${c.date} [${c.hash}] ${c.msg}</option>`).join("");
+    } catch(e) {}
+}
+async function loadEditorFile(path) {
+    if (!currentProjId || !path) { document.getElementById("code-editor").value = ""; return; }
+    const res = await api(`/api/projects/${currentProjId}/file_content?path=${encodeURIComponent(path)}`);
+    document.getElementById("code-editor").value = res.content;
+}
+async function createNewFolder() {
+    if (!currentProjId) return alert("Najpierw wybierz lub utwórz projekt!");
+    const folder_path = prompt("Podaj nazwę lub ścieżkę nowego folderu (np. src/main/java):");
+    if (!folder_path) return;
+    await api(`/api/projects/${currentProjId}/create_folder`, "POST", { folder_path });
+    await refreshProjectWorkspace();
+}
+async function createNewFile() {
+    if (!currentProjId) return alert("Najpierw wybierz lub utwórz projekt!");
+    const path = prompt("Podaj ścieżkę i nazwę nowego pliku (np. src/Main.java lub config.yml):");
+    if (!path) return;
+    await api(`/api/projects/${currentProjId}/file_save`, "POST", { path, content: "" });
+    await refreshProjectWorkspace();
+    document.getElementById("project-file-select").value = path.replace(/^\/+/, "");
+    document.getElementById("code-editor").value = "";
+}
+async function saveEditorFile() {
+    const path = document.getElementById("project-file-select").value;
+    if (!currentProjId || !path) return alert("Wybierz plik z listy!");
+    await api(`/api/projects/${currentProjId}/file_save`, "POST", { path, content: document.getElementById("code-editor").value });
+    await refreshProjectWorkspace();
+    alert("Zapisano plik i utworzono wersję w historii Git!");
+}
+async function restoreGitVersion(commit_hash) {
+    if (!currentProjId || !commit_hash) return;
+    if (!confirm(`Przywrócić wszystkie pliki projektu do wersji [${commit_hash}]?`)) {
+        document.getElementById("git-versions-select").value = "";
+        return;
+    }
+    await api(`/api/projects/${currentProjId}/git_checkout`, "POST", { commit_hash });
+    await refreshProjectWorkspace();
+    const cur = document.getElementById("project-file-select").value;
+    if (cur) await loadEditorFile(cur);
+    alert("Przywrócono wybraną wersję projektu!");
+}
+async function openGithubModal() {
+    if (!currentProjId) return alert("Wybierz projekt!");
+    const repo_url = prompt("Podaj link HTTPS do prywatnego repozytorium GitHub (np. https://github.com):");
+    if (!repo_url) return;
+    const token = prompt("Wklej swój Personal Access Token (PAT) z GitHub (ghp_...):");
+    if (!token) return;
+    const act = confirm("Kliknij OK, aby POBRAĆ pliki z GitHuba (Pull), lub ANULUJ, aby WYSŁAĆ obecny projekt na GitHuba (Push).") ? "pull" : "push";
+    const res = await api(`/api/projects/${currentProjId}/github_sync`, "POST", { repo_url, token, action: act });
+    await refreshProjectWorkspace();
+    alert(res.msg);
+}
+async function runBuild() {
+    if (!currentProjId) return alert("Wybierz projekt!");
+    alert("Rozpoczynam kompilację projektu (Maven / PyInstaller)... Poczekaj chwilę.");
+    const res = await api(`/api/projects/${currentProjId}/build`, "POST");
+    await refreshProjectWorkspace();
+    alert(`Build zakończony sukcesem! Utworzono: ${res.artifact}`);
+}
+async function runSelfImprove() {
+    const inst = prompt("Opisz, co AI ma ulepszyć w kodzie tego systemu:");
+    if (!inst) return;
+    const model = document.getElementById("model-select").value;
+    const res = await api("/api/admin/self_improve", "POST", { instruction: inst, model_name: model });
+    alert("Propozycja ulepszenia wygenerowana! Sprawdź w konsoli (F12).");
+    console.log(res.proposal);
+}
+
+
+function downloadEditorFile() {
+    const path = document.getElementById("project-file-select").value;
+    if (!currentProjId || !path) return alert("Wybierz plik z listy edytora, aby go pobrać!");
+    const url = `/api/projects/${currentProjId}/files/${encodeURIComponent(path)}`;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = path.split("/").pop();
+    a.click();
+}
+function downloadGitVersion() {
+    if (!currentProjId) return alert("Wybierz projekt!");
+    const gSel = document.getElementById("git-versions-select");
+    let hash = gSel.value;
+    if (!hash) {
+        if (gSel.options.length > 1) {
+            hash = gSel.options[1].value; // najnowsza zapisana wersja
+        } else {
+            return alert("Brak zapisanych wersji Git w tym projekcie!");
+        }
+    }
+    const token = localStorage.getItem("token");
+    fetch(`/api/projects/${currentProjId}/git_download/${hash}`, { headers: { "Authorization": "Bearer " + token } })
+        .then(r => { if (!r.ok) throw new Error("Błąd pobierania ZIP"); return r.blob(); })
+        .then(blob => {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `projekt_${currentProjId}_wersja_${hash}.zip`;
+            a.click();
+        })
+        .catch(e => alert(e.message));
+}
+function openVerifyModal() {
+    if (!currentProjId) return alert("Najpierw wybierz projekt!");
+    const mainModelSel = document.getElementById("model-select");
+    const verModelSel = document.getElementById("verify-model-select");
+    verModelSel.innerHTML = mainModelSel.innerHTML;
+    verModelSel.value = mainModelSel.value;
+    const userMsgs = document.querySelectorAll(".msg.user");
+    if (userMsgs.length > 0) {
+        document.getElementById("verify-original-prompt").value = userMsgs[userMsgs.length - 1].innerText.replace(/^Ty:\s*/i, "").trim();
+    }
+    document.getElementById("verify-status").innerText = ""; document.getElementById("verify-report-box").style.display = "none";
+    document.getElementById("verify-modal").style.display = "flex";
+}
+function closeVerifyModal() {
+    document.getElementById("verify-modal").style.display = "none";
+}
+function toggleVerifyPromptBox(lvl) {
+    document.getElementById("verify-prompt-box").style.display = (lvl === "3") ? "block" : "none";
+}
+async function runCodeVerification() {
+    const level = parseInt(document.getElementById("verify-level-select").value);
+    const model_name = document.getElementById("verify-model-select").value;
+    const scope = document.getElementById("verify-scope-select").value;
+    const target_file = (scope === "current") ? document.getElementById("project-file-select").value : "";
+    if (scope === "current" && !target_file) return alert("Wybierz najpierw plik w edytorze po prawej stronie!");
+    const original_prompt = document.getElementById("verify-original-prompt").value;
+
+    document.getElementById("verify-status").innerText = "⏳ Świeża sesja AI analizuje i poprawia pliki... Poczekaj chwilę.";
+    try {
+        const res = await api(`/api/projects/${currentProjId}/verify_code`, "POST", { level, model_name, target_file, original_prompt });
+        await refreshProjectWorkspace();
+        const cur = document.getElementById("project-file-select").value;
+        if (cur) await loadEditorFile(cur);
+        const hasChanges = res.updated_files && res.updated_files.length > 0;
+        document.getElementById("verify-status").innerHTML = hasChanges
+            ? `✅ <b>Zapisano nową wersję z poprawkami:</b> ${res.updated_files.join(", ")}`
+            : `ℹ️ <b>Brak poprawek do wprowadzenia</b> (nie utworzono nowej wersji).`;
+        const repBox = document.getElementById("verify-report-box");
+        repBox.style.display = "block";
+        repBox.innerText = res.summary;
+    } catch (e) {
+        document.getElementById("verify-status").innerText = "❌ Błąd: " + e.message;
+    }
+}
+
+</script>
+<div id="verify-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.8); z-index:9999; align-items:center; justify-content:center;">
+    <div style="background:#0d130f; border:1px solid #26d935; border-radius:10px; padding:18px; width:90%; max-width:520px; color:#e2e8f0;">
+        <h3 style="margin-top:0; color:#4ade80;">🔍 Audyt i poprawa kodu (Świeża sesja AI)</h3>
+        <label style="font-size:12px; display:block; margin-bottom:4px;">1. Wybierz model do sprawdzenia:</label>
+        <select id="verify-model-select" style="width:100%; margin-bottom:10px;"></select>
+
+        <label style="font-size:12px; display:block; margin-bottom:4px;">2. Zakres sprawdzania:</label>
+        <select id="verify-scope-select" style="width:100%; margin-bottom:10px;">
+            <option value="all">Cały projekt (wszystkie pliki kodu)</option>
+            <option value="current">Tylko aktualnie otwarty plik w edytorze</option>
+        </select>
+
+        <label style="font-size:12px; display:block; margin-bottom:4px;">3. Wybierz poziom weryfikacji:</label>
+        <select id="verify-level-select" onchange="toggleVerifyPromptBox(this.value)" style="width:100%; margin-bottom:10px;">
+            <option value="1">Poziom 1: Błędne komendy, składnia i użyte biblioteki</option>
+            <option value="2">Poziom 2: Komendy w kontekście całych wyrażeń i logiki</option>
+            <option value="3">Poziom 3: Pełny audyt działania + zgodność z promptem</option>
+        </select>
+
+        <div id="verify-prompt-box" style="display:none; margin-bottom:10px;">
+            <label style="font-size:12px; display:block; margin-bottom:4px;">Twój prompt / cel projektu (do weryfikacji zgodności):</label>
+            <textarea id="verify-original-prompt" rows="3" placeholder="Wpisz lub zostaw ostatnią wiadomość z czatu..." style="width:100%; background:#050706; color:#fff; border:1px solid #1f3324; border-radius:6px; padding:6px;"></textarea>
+        </div>
+
+        <div id="verify-status" style="font-size:12px; color:#facc15; margin-bottom:8px;"></div>
+        <div id="verify-report-box" style="display:none; max-height:220px; overflow-y:auto; background:#050706; border:1px solid #1f3324; border-radius:6px; padding:10px; font-size:12px; white-space:pre-wrap; color:#d1fae5; margin-bottom:10px;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button class="btn-outline" onclick="closeVerifyModal()">Zamknij</button>
+            <button onclick="runCodeVerification()">🚀 Rozpocznij sprawdzanie i popraw</button>
+        </div>
+    </div>
+</div>
+
+</body></html>

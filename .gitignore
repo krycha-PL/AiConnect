@@ -1,0 +1,16 @@
+﻿# Środowisko wirtualne Pythona (tysiące plików)
+venv/
+app/venv/
+__pycache__/
+*.pyc
+
+# Ciężkie modele AI (za duże na GitHuba - limit to 100 MB na plik)
+models/*.gguf
+*.gguf
+
+# Prywatna baza danych, pliki użytkowników i zatwierdzenia OP
+database.db
+app/database.db
+workspaces/
+op_zatwierdzanie.txt
+server.txt
