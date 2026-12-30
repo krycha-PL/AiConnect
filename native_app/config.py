@@ -1,4 +1,4 @@
-﻿import sys, json
+import sys, json
 from pathlib import Path
 
 BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(r"C:\AI_System")
@@ -13,6 +13,10 @@ DEFAULT_CONFIG = {
     "github_token": "",
     "github_auto_push_verified": True,
     "server_mac": "",
+    "webhooks": [],
+    "discord_webhook": "",
+    "whatsapp_phone": "",
+    "whatsapp_apikey": "",
     "server_broadcast": "255.255.255.255",
     "app_title": "⚡ AI Studio — Stacja Robocza",
     "app_icon": "",

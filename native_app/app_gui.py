@@ -1,10 +1,10 @@
-﻿import os, sys, shutil, threading, subprocess
+import os, sys, shutil, threading, subprocess
 from pathlib import Path
 from tkinter import filedialog, messagebox, colorchooser
 from PIL import Image, ImageTk
 import customtkinter as ctk
 from config import WORKSPACES_DIR, load_config, save_config
-import engine, deploy, gui_agent
+import engine, deploy, power_and_hooks, gui_agent, game_studio, notifications, council, night_queue, mobile_server, voice
 
 class AIStudioApp(ctk.CTk):
     def __init__(self):
@@ -14,6 +14,7 @@ class AIStudioApp(ctk.CTk):
         ctk.set_default_color_theme(self.cfg.get("color_theme", "blue"))
         self.title(self.cfg.get("app_title", "⚡ AI Studio"))
         self.after(50, lambda: self.state("zoomed"))
+        self._ensure_desktop_shortcut()
         self._apply_window_icon()
         self.current_pid, self.projects_map, self.git_commits = None, {}, []
         self.buttons_registry, self.bg_photo = {}, None
@@ -21,6 +22,16 @@ class AIStudioApp(ctk.CTk):
         self.apply_custom_theme()
         self.refresh_models()
         self.refresh_projects()
+
+    def _ensure_desktop_shortcut(self):
+        try:
+            lnk = Path.home() / "Desktop" / "AI Studio.lnk"
+            if not lnk.exists():
+                target = sys.executable if getattr(sys, "frozen", False) else str(Path(r"C:\AI_System\AI_Studio_Native.bat"))
+                wdir = str(Path(target).parent)
+                ps = f'$ws=New-Object -ComObject WScript.Shell;$s=$ws.CreateShortcut("{lnk}");$s.TargetPath="{target}";$s.WorkingDirectory="{wdir}";$s.IconLocation="{target},0";$s.Save()'
+                subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+        except Exception: pass
 
     def _apply_window_icon(self):
         ico = self.cfg.get("app_icon", "").strip()
@@ -35,7 +46,7 @@ class AIStudioApp(ctk.CTk):
     def _build_ui(self):
         lbls = self.cfg.get("btn_labels", {})
         self.bg_label = ctk.CTkLabel(self, text=""); self.bg_label.place(x=0, y=0, relwidth=1, relheight=1)
-        self.top_bar = ctk.CTkFrame(self, height=50, corner_radius=0); self.top_bar.pack(fill="x")
+        self.top_bar = ctk.CTkFrame(self, height=48, corner_radius=0); self.top_bar.pack(fill="x")
         self.status_lbl = ctk.CTkLabel(self.top_bar, text="⏳ Ollama...", font=ctk.CTkFont(size=12, weight="bold")); self.status_lbl.pack(side="left", padx=10)
         self.proj_var = ctk.StringVar()
         self.proj_menu = ctk.CTkOptionMenu(self.top_bar, variable=self.proj_var, values=["Brak"], command=self.on_select_project, width=155); self.proj_menu.pack(side="left", padx=3)
@@ -43,32 +54,56 @@ class AIStudioApp(ctk.CTk):
         self.model_var = ctk.StringVar()
         self.model_menu = ctk.CTkOptionMenu(self.top_bar, variable=self.model_var, values=["Brak modeli"], width=180); self.model_menu.pack(side="left", padx=3)
         self.buttons_registry["refresh"] = ctk.CTkButton(self.top_bar, text="🔄", width=34, command=self.refresh_models); self.buttons_registry["refresh"].pack(side="left", padx=2)
-
         self.lang_var = ctk.StringVar(value="Auto")
-        ctk.CTkOptionMenu(self.top_bar, variable=self.lang_var, values=["Auto", "Polski", "Angielski", "Amerykanski", "Niemiecki", "Hiszpanski"], width=110).pack(side="left", padx=3)
+        ctk.CTkOptionMenu(self.top_bar, variable=self.lang_var, values=["Auto", "Polski", "Angielski", "Amerykanski", "Niemiecki", "Hiszpanski"], width=105).pack(side="left", padx=3)
         self.net_var = ctk.BooleanVar(value=False); ctk.CTkCheckBox(self.top_bar, text="🌐 Sieć", variable=self.net_var, width=60).pack(side="left", padx=3)
         self.buttons_registry["build"] = ctk.CTkButton(self.top_bar, text=lbls.get("build", "🔨 Build"), width=75, command=self.run_build); self.buttons_registry["build"].pack(side="left", padx=2)
         self.git_var = ctk.StringVar(value="🕒 Wersje (0)")
-        self.git_menu = ctk.CTkOptionMenu(self.top_bar, variable=self.git_var, values=["🕒 Wersje (0)"], command=self.on_restore_git, width=155); self.git_menu.pack(side="left", padx=3)
+        self.git_menu = ctk.CTkOptionMenu(self.top_bar, variable=self.git_var, values=["🕒 Wersje (0)"], command=self.on_restore_git, width=150); self.git_menu.pack(side="left", padx=3)
         self.buttons_registry["zip"] = ctk.CTkButton(self.top_bar, text="⬇ ZIP", width=55, command=self.export_zip); self.buttons_registry["zip"].pack(side="left", padx=2)
-        self.buttons_registry["audit"] = ctk.CTkButton(self.top_bar, text=lbls.get("audit", "🔍 Sprawdź"), width=85, command=self.open_audit_window); self.buttons_registry["audit"].pack(side="left", padx=2)
-        self.buttons_registry["github"] = ctk.CTkButton(self.top_bar, text=lbls.get("github", "🐙 GitHub"), width=80, command=self.open_github_dialog); self.buttons_registry["github"].pack(side="left", padx=2)
-        self.buttons_registry["publish"] = ctk.CTkButton(self.top_bar, text="🚀 Publikuj", width=85, command=self.open_publish_window); self.buttons_registry["publish"].pack(side="left", padx=2)
-        self.buttons_registry["wol"] = ctk.CTkButton(self.top_bar, text="⚡ Wybudź", width=80, fg_color="#d97706", command=self.wake_server_action); self.buttons_registry["wol"].pack(side="left", padx=2)
-        self.buttons_registry["gui_bot"] = ctk.CTkButton(self.top_bar, text="🖱️ Agent GUI", width=90, fg_color="#0284c7", command=self.open_gui_agent_window); self.buttons_registry["gui_bot"].pack(side="left", padx=2)
-        self.buttons_registry["settings"] = ctk.CTkButton(self.top_bar, text=lbls.get("settings", "🎨 Ustawienia"), width=105, command=self.open_settings_window); self.buttons_registry["settings"].pack(side="right", padx=(3, 10))
-        self.buttons_registry["self_edit"] = ctk.CTkButton(self.top_bar, text=lbls.get("self_edit", "🧬 Self-Edycja"), width=110, fg_color="#7e22ce", command=self.open_self_edit_window); self.buttons_registry["self_edit"].pack(side="right", padx=3)
+        self.awake_var = ctk.StringVar(value="⏳ 15 min")
+        power_and_hooks.set_keep_awake(15)
+        self.awake_menu = ctk.CTkOptionMenu(self.top_bar, variable=self.awake_var, values=["15 min", "30 min", "1 h", "12 h", "24 h", "Custom", "Stop"], command=self.on_set_awake, width=130)
+        self.awake_menu.pack(side="right", padx=4)
+        self.buttons_registry["wol"] = ctk.CTkButton(self.top_bar, text="⚡ Wybudź", width=80, fg_color="#d97706", command=self.wake_server_action); self.buttons_registry["wol"].pack(side="right", padx=10)
 
-        self.body_frame = ctk.CTkFrame(self, fg_color="transparent"); self.body_frame.pack(fill="both", expand=True, padx=10, pady=10)
-        self.body_frame.grid_columnconfigure(0, weight=12); self.body_frame.grid_columnconfigure(1, weight=10); self.body_frame.grid_rowconfigure(0, weight=1)
-        self.chat_frame = ctk.CTkFrame(self.body_frame); self.chat_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        # Główny system zakładek (zero wyskakujących okienek!)
+        self.main_tabs = ctk.CTkTabview(self)
+        self.main_tabs.pack(fill="both", expand=True, padx=8, pady=(2, 8))
+
+        self.tab_studio = self.main_tabs.add("💬 Studio & Kod")
+        self.tab_games = self.main_tabs.add("🎮 Gry & Animacje")
+        self.tab_audit = self.main_tabs.add("🔍 Audyt Kodu")
+        self.tab_gui = self.main_tabs.add("🖱️ Agent GUI")
+        self.tab_suite = self.main_tabs.add("🧠 AI Suite")
+        self.tab_pub = self.main_tabs.add("🚀 GitHub & Hosting")
+        self.tab_self = self.main_tabs.add("🧬 Self-Edycja")
+        self.tab_set = self.main_tabs.add("🎨 Ustawienia & Webhooki")
+
+        self._build_studio_tab()
+        self._build_games_tab()
+        self._build_audit_tab()
+        self._build_gui_agent_tab()
+        self._build_suite_tab()
+        self._build_publish_tab()
+        self._build_self_edit_tab()
+        self._build_settings_tab()
+
+    def _build_studio_tab(self):
+        lbls = self.cfg.get("btn_labels", {})
+        self.tab_studio.grid_columnconfigure(0, weight=12); self.tab_studio.grid_columnconfigure(1, weight=10); self.tab_studio.grid_rowconfigure(0, weight=1)
+        self.chat_frame = ctk.CTkFrame(self.tab_studio); self.chat_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=4)
         self.chat_box = ctk.CTkTextbox(self.chat_frame, font=ctk.CTkFont(family="Segoe UI", size=int(self.cfg.get("font_size", 13))), wrap="word", state="disabled"); self.chat_box.pack(fill="both", expand=True, padx=8, pady=(8, 6))
+        self.ghost_frame = ctk.CTkFrame(self.chat_frame, fg_color="#111827", border_width=1, border_color="#374151")
+        self.ghost_lbl = ctk.CTkLabel(self.ghost_frame, text="", text_color="#9ca3af", font=ctk.CTkFont(family="Consolas", size=12), justify="left")
+        self.ghost_lbl.pack(anchor="w", padx=10, pady=4)
         ib = ctk.CTkFrame(self.chat_frame, fg_color="transparent"); ib.pack(fill="x", padx=8, pady=(0, 8))
-        self.buttons_registry["upload"] = ctk.CTkButton(ib, text="📎 Wgraj", width=75, command=self.upload_file); self.buttons_registry["upload"].pack(side="left", padx=(0, 6))
-        self.msg_entry = ctk.CTkEntry(ib, placeholder_text="Napisz polecenie, kod lub wygeneruj plik...", height=38); self.msg_entry.pack(side="left", fill="x", expand=True, padx=(0, 6)); self.msg_entry.bind("<Return>", lambda e: self.send_message())
+        self.buttons_registry["upload"] = ctk.CTkButton(ib, text="📎 Wgraj", width=75, command=self.upload_file); self.buttons_registry["upload"].pack(side="left", padx=(0, 4))
+        self.buttons_registry["mic"] = ctk.CTkButton(ib, text="🎤", width=36, command=self.voice_input_action); self.buttons_registry["mic"].pack(side="left", padx=(0, 6))
+        self.msg_entry = ctk.CTkEntry(ib, placeholder_text="Napisz polecenie, kod lub wygeneruj plik...", height=38); self.msg_entry.pack(side="left", fill="x", expand=True, padx=(0, 6)); self.msg_entry.bind("<Return>", lambda e: self.send_message()); self.msg_entry.bind("<KeyRelease>", self._on_chat_type)
         self.send_btn = ctk.CTkButton(ib, text=lbls.get("send", "WYŚLIJ"), width=95, height=38, command=self.send_message); self.send_btn.pack(side="right"); self.buttons_registry["send"] = self.send_btn
 
-        self.ed_frame = ctk.CTkFrame(self.body_frame); self.ed_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        self.ed_frame = ctk.CTkFrame(self.tab_studio); self.ed_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0), pady=4)
         et = ctk.CTkFrame(self.ed_frame, fg_color="transparent"); et.pack(fill="x", padx=8, pady=(8, 6))
         self.file_var = ctk.StringVar(value="-- Wybierz plik --")
         self.file_menu = ctk.CTkOptionMenu(et, variable=self.file_var, values=["-- Wybierz plik --"], command=self.load_editor_file, width=190); self.file_menu.pack(side="left", fill="x", expand=True, padx=(0, 4))
@@ -79,28 +114,323 @@ class AIStudioApp(ctk.CTk):
         self.buttons_registry["download"] = ctk.CTkButton(et, text="⬇", width=36, command=self.export_single_file); self.buttons_registry["download"].pack(side="left", padx=2)
         self.code_editor = ctk.CTkTextbox(self.ed_frame, font=ctk.CTkFont(family="Consolas", size=int(self.cfg.get("editor_font_size", 13))), wrap="none"); self.code_editor.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
+    def _build_games_tab(self):
+        f = self.tab_games
+        mv = ctk.StringVar(value="python (Okno Desktopowe / Eksport .EXE)")
+        ctk.CTkOptionMenu(f, variable=mv, values=["python (Okno Desktopowe / Eksport .EXE)", "html5 (Przeglądarka / WhatsApp / Netlify)"]).pack(fill="x", padx=20, pady=8)
+        hb = ctk.CTkTextbox(f); hb.pack(fill="both", expand=True, padx=20, pady=6)
+        hb.insert("1.0", "🎮 Opisz grę lub animację (np. 'Zrób minigrę kasyno'), a otworzy się od razu w okienku!\n")
+        inp = ctk.CTkEntry(f, placeholder_text="Co stworzyć lub dodać do gry/animacji...", height=36); inp.pack(fill="x", padx=20, pady=6)
+        row = ctk.CTkFrame(f, fg_color="transparent"); row.pack(fill="x", padx=20, pady=8)
+        gb = ctk.CTkButton(row, text="▶ Generuj / Aktualizuj na żywo", fg_color="#16a34a", height=36); gb.pack(side="left", expand=True, padx=4)
+        def do_g():
+            pr, mod = inp.get().strip(), self.model_var.get()
+            if not pr or mod == "Brak połączenia": return
+            m = "python" if mv.get().startswith("python") else "html5"
+            inp.delete(0, "end"); gb.configure(state="disabled", text="⏳ Tworzę grę...")
+            threading.Thread(target=lambda: self.after(0, lambda: _g_done(pr, mod, m)), daemon=True).start()
+        def _g_done(pr, mod, m):
+            try: res = game_studio.generate_or_update_game(self.current_pid, pr, mod, m); hb.insert("end", f"\n✅ {res}\n"); self.refresh_workspace()
+            except Exception as e: messagebox.showerror("Błąd", str(e))
+            finally: gb.configure(state="normal", text="▶ Generuj / Aktualizuj na żywo")
+        gb.configure(command=do_g); inp.bind("<Return>", lambda e: do_g())
+        ctk.CTkButton(row, text="📦 Eksportuj Grę (.EXE / .HTML)", height=36, command=lambda: messagebox.showinfo("Wyeksportowano", game_studio.export_game_executable(self.current_pid, "python" if mv.get().startswith("python") else "html5"))).pack(side="right", expand=True, padx=4)
+
+    def _build_audit_tab(self):
+        f = self.tab_audit
+        lv = ctk.StringVar(value="1: Składnia i biblioteki"); ctk.CTkOptionMenu(f, variable=lv, values=["1: Składnia i biblioteki","2: Całe wyrażenia i logika","3: Działanie + zgodność z promptem"]).pack(fill="x", padx=20, pady=8)
+        sc = ctk.StringVar(value="Cały projekt"); ctk.CTkOptionMenu(f, variable=sc, values=["Cały projekt","Tylko plik z edytora"]).pack(fill="x", padx=20, pady=4)
+        pr = ctk.CTkEntry(f, placeholder_text="Prompt celu (dla poziomu 3)..."); pr.pack(fill="x", padx=20, pady=6)
+        rb = ctk.CTkTextbox(f); rb.pack(fill="both", expand=True, padx=20, pady=6)
+        def run():
+            rb.delete("1.0", "end"); rb.insert("1.0", "⏳ Świeża sesja AI analizuje projekt...")
+            def work():
+                try:
+                    s, up = engine.run_code_audit(self.current_pid, int(lv.get()[0]), self.model_var.get(), self.file_var.get() if sc.get()!="Cały projekt" else "", pr.get())
+                    self.after(0, lambda: (rb.delete("1.0","end"), rb.insert("1.0", f"✅ Poprawiono: {', '.join(up)}\n\n{s}" if up else f"ℹ️ Brak poprawek.\n\n{s}"), self.refresh_workspace(), self.load_editor_file(self.file_var.get())))
+                except Exception as e: self.after(0, lambda: messagebox.showerror("Błąd", str(e)))
+            threading.Thread(target=work, daemon=True).start()
+        ctk.CTkButton(f, text="🚀 Uruchom audyt i zapisz wersję z ptaszkiem ✅", height=36, command=run).pack(pady=10)
+
+    def _build_gui_agent_tab(self):
+        f = self.tab_gui
+        apps = load_config().get("allowed_apps", [])
+        av = ctk.StringVar(value=apps[0] if apps else "Aktywne okno na ekranie")
+        ctk.CTkOptionMenu(f, variable=av, values=apps + ["Aktywne okno na ekranie"]).pack(fill="x", padx=20, pady=8)
+        te = ctk.CTkEntry(f, placeholder_text="Opisz co AI ma kliknąć/wpisać w programie (MCreator, Blockbench, Git Gui)..."); te.pack(fill="x", padx=20, pady=6)
+        lb = ctk.CTkTextbox(f); lb.pack(fill="both", expand=True, padx=20, pady=6)
+        def run_g():
+            exe = "" if av.get().startswith("Aktywne") else av.get()
+            lb.delete("1.0","end"); lb.insert("1.0","⏳ Agent GUI działa...\n")
+            threading.Thread(target=lambda: self.after(0, lambda: (lb.insert("end", gui_agent.execute_gui_task(self.current_pid, exe, te.get(), self.model_var.get())), self.refresh_workspace())), daemon=True).start()
+        ctk.CTkButton(f, text="▶ Uruchom Agenta GUI", fg_color="#0284c7", height=36, command=run_g).pack(pady=8)
+
+    def _build_suite_tab(self):
+        sub = ctk.CTkTabview(self.tab_suite); sub.pack(fill="both", expand=True, padx=10, pady=6)
+        t_c, t_n, t_m = sub.add("🏛️ Rada Ekspertów"), sub.add("🌙 Kolejka na Noc"), sub.add("📱 Pilot Mobilny")
+        ct = ctk.CTkEntry(t_c, placeholder_text="Złożone zadanie dla Rady..."); ct.pack(fill="x", padx=15, pady=8)
+        co = ctk.CTkTextbox(t_c); co.pack(fill="both", expand=True, padx=15, pady=6)
+        ctk.CTkButton(t_c, text="🚀 Uruchom Radę", command=lambda: (co.delete("1.0","end"), co.insert("1.0","⏳ Obrady Rady..."), threading.Thread(target=lambda: self.after(0, lambda: (co.delete("1.0","end"), co.insert("1.0", council.run_council_pipeline(self.current_pid, ct.get(), self.model_var.get(), self.model_var.get(), self.model_var.get())), self.refresh_workspace())), daemon=True).start())).pack(pady=6)
+
+        qb = ctk.CTkTextbox(t_n); qb.pack(fill="both", expand=True, padx=15, pady=8)
+        hv = ctk.BooleanVar(value=True); ctk.CTkCheckBox(t_n, text="❄️ Hibernuj komputer po wykonaniu zadań", variable=hv).pack(anchor="w", padx=15)
+        qs = ctk.CTkLabel(t_n, text="Status: Gotowy"); qs.pack(anchor="w", padx=15)
+        ctk.CTkButton(t_n, text="🌙 Start Kolejki Nocnej", fg_color="#15803d", command=lambda: night_queue.start_night_batch(self.current_pid, [x.strip() for x in qb.get("1.0","end-1c").splitlines() if x.strip()], self.model_var.get(), hv.get(), lambda s: self.after(0, lambda: qs.configure(text=s)))).pack(pady=8)
+        ctk.CTkButton(t_m, text="📱 Włącz Pilota Mobilnego na telefon (Port 8090 po Tailscale)", height=40, command=lambda: (mobile_server.start_mobile_bridge(8090), messagebox.showinfo("Mobile", "Pilot działa na porcie 8090!"))).pack(pady=30)
+
+    def _build_publish_tab(self):
+        sub = ctk.CTkTabview(self.tab_pub); sub.pack(fill="both", expand=True, padx=10, pady=6)
+        t_g, t_n, t_f = sub.add("🐙 GitHub Repozytoria"), sub.add("🌐 Netlify WWW"), sub.add("📡 Hosting FTP")
+        u = ctk.CTkEntry(t_g, placeholder_text="https://github.com"); u.pack(fill="x", padx=20, pady=8)
+        nr = ctk.CTkEntry(t_g, placeholder_text="Lub nazwa nowego repozytorium do utworzenia..."); nr.pack(fill="x", padx=20, pady=6)
+        ctk.CTkButton(t_g, text="✨ Utwórz nowe repo na GitHub i wyślij projekt", fg_color="#15803d", command=lambda: messagebox.showinfo("GitHub", deploy.github_create_repo(nr.get(), True))).pack(pady=6)
+        ctk.CTkButton(t_g, text="⬆ Wyślij aktualny projekt na podpięte repo (Push)", command=lambda: (deploy.github_push_verified_version(self.current_pid, u.get()), messagebox.showinfo("GitHub", "Wysłano!"))).pack(pady=6)
+        nt = ctk.CTkEntry(t_n, placeholder_text="Netlify Token", show="*"); nt.pack(fill="x", padx=20, pady=8)
+        ns = ctk.CTkEntry(t_n, placeholder_text="Site ID (opcjonalnie)"); ns.pack(fill="x", padx=20, pady=6)
+        ctk.CTkButton(t_n, text="🚀 Opublikuj na Netlify", fg_color="#0d9488", command=lambda: messagebox.showinfo("Link", deploy.deploy_to_netlify(self.current_pid, nt.get(), ns.get()))).pack(pady=10)
+        fh = ctk.CTkEntry(t_f, placeholder_text="Host FTP"); fh.pack(fill="x", padx=20, pady=4)
+        fu = ctk.CTkEntry(t_f, placeholder_text="Użytkownik"); fu.pack(fill="x", padx=20, pady=4)
+        fp = ctk.CTkEntry(t_f, placeholder_text="Hasło", show="*"); fp.pack(fill="x", padx=20, pady=4)
+        ctk.CTkButton(t_f, text="📤 Wyślij na FTP", command=lambda: (deploy.deploy_to_ftp(self.current_pid, fh.get(), fu.get(), fp.get()), messagebox.showinfo("FTP", "Wysłano!"))).pack(pady=8)
+
+    def _build_self_edit_tab(self):
+        f = self.tab_self
+        top = ctk.CTkFrame(f, fg_color="transparent"); top.pack(fill="x", padx=12, pady=4)
+        fv = ctk.StringVar(value="app_gui.py")
+        ctk.CTkOptionMenu(top, variable=fv, values=["app_gui.py", "engine.py", "config.py", "notifications.py", "game_studio.py"], command=lambda fn: load_s(fn), width=160).pack(side="left", padx=4)
+        vv = ctk.StringVar(value="🕒 Kontrola wersji (0)"); vm = ctk.CTkOptionMenu(top, variable=vv, values=["🕒 Kontrola wersji (0)"], width=250); vm.pack(side="left", padx=4)
+        def ref_g():
+            r = subprocess.run(["git", "log", "--pretty=format:%h|%ad|%s", "--date=format:%Y-%m-%d %H:%M", "-n", "25"], cwd=r"C:\AI_System\native_app", capture_output=True, text=True)
+            it = [f"[{l.split('|')[0]}] {l.split('|')[1]} | {l.split('|',2)[2][:25]}" for l in r.stdout.splitlines() if len(l.split('|'))==3]
+            vm.configure(values=it or ["🕒 Kontrola wersji (0)"]); vv.set(f"🕒 Kontrola wersji ({len(it)})")
+        vm.configure(command=lambda lbl: ("[" in lbl and messagebox.askyesno("Git", "Przywrócić?") and (subprocess.run(["git","checkout",lbl.split("[")[1].split("]")[0],"--","."], cwd=r"C:\AI_System\native_app"), load_s(fv.get()))))
+        ctk.CTkButton(top, text="💾 Zapisz", width=80, command=lambda: (engine.git_commit(Path(r"C:\AI_System\native_app"), f"Edycja {fv.get()}"), (Path(r"C:\AI_System\native_app")/fv.get()).write_text(ed.get("1.0","end-1c"), encoding="utf-8"), ref_g())).pack(side="left", padx=4)
+        ctk.CTkButton(top, text="🔄 Restartuj aplikację", fg_color="#15803d", command=lambda: (self.destroy(), os.execl(sys.executable, sys.executable, *sys.argv))).pack(side="right", padx=4)
+        ed = ctk.CTkTextbox(f, font=ctk.CTkFont(family="Consolas", size=12), wrap="none"); ed.pack(fill="both", expand=True, padx=12, pady=4)
+        tf = ctk.CTkFrame(f); tf.pack(fill="x", padx=12, pady=4)
+        to = ctk.CTkTextbox(tf, height=90, font=ctk.CTkFont(family="Consolas", size=11), fg_color="#050806", text_color="#4ade80"); to.pack(fill="x", padx=6, pady=4)
+        tc = ctk.CTkEntry(tf, placeholder_text="Terminal (np. git status, pip list)..."); tc.pack(side="left", fill="x", expand=True, padx=6, pady=4)
+        def run_t():
+            cmd = tc.get().strip()
+            if cmd: tc.delete(0,"end"); to.insert("end", f"\n> {cmd}\n"); threading.Thread(target=lambda: self.after(0, lambda: (to.insert("end", subprocess.run(cmd, cwd=r"C:\AI_System\native_app", shell=True, capture_output=True, text=True).stdout + "\n"), to.see("end"))), daemon=True).start()
+        tc.bind("<Return>", lambda e: run_t()); ctk.CTkButton(tf, text="▶", width=50, command=run_t).pack(side="right", padx=6)
+        def load_s(fn):
+            t = Path(r"C:\AI_System\native_app") / fn; ed.delete("1.0", "end")
+            if t.exists(): ed.insert("1.0", t.read_text(encoding="utf-8"))
+        load_s("app_gui.py"); ref_g()
+
+    def _build_settings_tab(self):
+        sub = ctk.CTkTabview(self.tab_set); sub.pack(fill="both", expand=True, padx=10, pady=6)
+        t_whk, t_thm, t_eng, t_oll, t_app = sub.add("🔔 Webhooki (Discord/WhatsApp)"), sub.add("🎨 Theme & Ikona"), sub.add("⚙️ Silnik & WoL"), sub.add("🦙 Ollama"), sub.add("🖥️ Aplikacje AI")
+        c = load_config()
+        top_wh = ctk.CTkFrame(t_whk, fg_color="transparent")
+        top_wh.pack(fill="x", padx=15, pady=6)
+        wh_type_var = ctk.StringVar(value="Discord")
+        ctk.CTkSegmentedButton(top_wh, values=["Discord", "WhatsApp"], variable=wh_type_var, command=lambda v: (add_form.pack_forget(), render_wh_list())).pack(side="left", padx=4)
+
+        editing_idx = [None]
+        add_form = ctk.CTkScrollableFrame(t_whk, height=340, border_width=1, border_color="#26d935")
+        form_name = ctk.CTkEntry(add_form, placeholder_text="Nazwa kanału (np. Discord Projektu / WhatsApp)")
+        form_f1 = ctk.CTkEntry(add_form, placeholder_text="Discord Webhook URL")
+        form_f2 = ctk.CTkEntry(add_form, placeholder_text="WhatsApp CallMeBot API Key")
+
+        proj_names = list(self.projects_map.keys()) or ["Mój Projekt"]
+        opt_notify_var = ctk.BooleanVar(value=True)
+        opt_notify_proj = ctk.StringVar(value=proj_names[0])
+        opt_chat_var = ctk.BooleanVar(value=True)
+        opt_chat_proj = ctk.StringVar(value=proj_names[0])
+        opt_user_inst = ctk.BooleanVar(value=False)
+
+        temp_cmd_map = {}
+        cmd_btn_var = ctk.StringVar(value="build")
+        cmd_txt_entry = ctk.CTkEntry(add_form, placeholder_text="Wpisz komendę (np. /build, /gra, /audyt)...")
+        cmd_list_lbl = ctk.CTkLabel(add_form, text="Przypisane komendy: brak", text_color="#9ca3af")
+
+        def add_cmd_binding():
+            c_str = cmd_txt_entry.get().strip()
+            if not c_str: return
+            if not c_str.startswith("/"): c_str = "/" + c_str
+            temp_cmd_map[c_str] = cmd_btn_var.get()
+            cmd_txt_entry.delete(0, "end")
+            cmd_list_lbl.configure(text="Przypisane komendy: " + ", ".join([f"{k} -> [{v}]" for k, v in temp_cmd_map.items()]))
+
+        def save_new_wh():
+            t = wh_type_var.get()
+            name_val = form_name.get().strip()
+            f1_val = form_f1.get().strip()
+            f2_val = form_f2.get().strip()
+            if not name_val:
+                return messagebox.showwarning("Błąd", "Podaj nazwę kanału!")
+            if t == "Discord":
+                if not (f1_val.startswith("https://discord.com") or f1_val.startswith("https://discordapp.com")) or len(f1_val) < 65:
+                    return messagebox.showwarning("Błąd", "Wklej pełny link Discord Webhook!")
+                item = {"type": "Discord", "name": name_val, "url": f1_val}
+            else:
+                digits = "".join(ch for ch in f1_val if ch.isdigit())
+                if not (11 <= len(digits) <= 15) or len(f2_val) < 6:
+                    return messagebox.showwarning("Błąd", "Podaj numer z kierunkowym (11-15 cyfr) i klucz API (min. 6 znaków)!")
+                item = {"type": "WhatsApp", "name": name_val, "phone": digits, "apikey": f2_val}
+
+            item.update({
+                "enabled": True,
+                "notify_done": opt_notify_var.get(),
+                "notify_project": self.projects_map.get(opt_notify_proj.get(), self.current_pid),
+                "ai_chat": opt_chat_var.get(),
+                "chat_project": self.projects_map.get(opt_chat_proj.get(), self.current_pid),
+                "separate_instances": opt_user_inst.get(),
+                "cmd_map": dict(temp_cmd_map)
+            })
+            lst = list(load_config().get("webhooks", []))
+            if editing_idx[0] is not None and 0 <= editing_idx[0] < len(lst):
+                lst[editing_idx[0]] = item
+            else:
+                lst.append(item)
+            editing_idx[0] = None
+            save_config({"webhooks": lst})
+            add_form.pack_forget()
+            render_wh_list()
+
+        def open_wh_form(edit_index=None):
+            if add_form.winfo_ismapped() and editing_idx[0] == edit_index:
+                add_form.pack_forget(); editing_idx[0] = None; return
+            editing_idx[0] = edit_index
+            for ch in add_form.winfo_children(): ch.pack_forget()
+            temp_cmd_map.clear()
+            form_name.delete(0, "end"); form_f1.delete(0, "end"); form_f2.delete(0, "end")
+            if edit_index is not None:
+                ex = load_config().get("webhooks", [])[edit_index]
+                form_name.insert(0, ex.get("name", ""))
+                if ex.get("type") == "Discord": form_f1.insert(0, ex.get("url", ""))
+                else: form_f1.insert(0, ex.get("phone", "")); form_f2.insert(0, ex.get("apikey", ""))
+                opt_notify_var.set(ex.get("notify_done", True))
+                opt_chat_var.set(ex.get("ai_chat", True))
+                opt_user_inst.set(ex.get("separate_instances", False))
+                inv_map = {v: k for k, v in self.projects_map.items()}
+                if ex.get("notify_project") in inv_map: opt_notify_proj.set(inv_map[ex["notify_project"]])
+                if ex.get("chat_project") in inv_map: opt_chat_proj.set(inv_map[ex["chat_project"]])
+                temp_cmd_map.update(ex.get("cmd_map", {}))
+            cmd_list_lbl.configure(text="Przypisane komendy: " + (", ".join([f"{k} -> [{v}]" for k, v in temp_cmd_map.items()]) if temp_cmd_map else "brak"))
+            p_vals = list(self.projects_map.keys()) or ["Mój Projekt"]
+
+            form_name.pack(fill="x", padx=10, pady=4)
+            if wh_type_var.get() == "Discord":
+                form_f1.configure(placeholder_text="Discord Webhook URL (https://discord.com...)")
+                form_f1.pack(fill="x", padx=10, pady=4)
+            else:
+                form_f1.configure(placeholder_text="Numer telefonu z kierunkowym (np. 48500123456)")
+                form_f2.configure(placeholder_text="Klucz API CallMeBot")
+                form_f1.pack(fill="x", padx=10, pady=4); form_f2.pack(fill="x", padx=10, pady=4)
+
+            # 1. Powiadom gdy gotowe (wybór projektu)
+            r1 = ctk.CTkFrame(add_form, fg_color="transparent"); r1.pack(fill="x", padx=10, pady=3)
+            ctk.CTkCheckBox(r1, text="1. Powiadom gdy gotowe ➔ Projekt:", variable=opt_notify_var).pack(side="left")
+            ctk.CTkOptionMenu(r1, variable=opt_notify_proj, values=p_vals, width=180).pack(side="right")
+
+            # 2. Czat z AI (wybór projektu)
+            r2 = ctk.CTkFrame(add_form, fg_color="transparent"); r2.pack(fill="x", padx=10, pady=3)
+            ctk.CTkCheckBox(r2, text="2. Czat z AI ➔ Projekt:", variable=opt_chat_var).pack(side="left")
+            ctk.CTkOptionMenu(r2, variable=opt_chat_proj, values=p_vals, width=180).pack(side="right")
+
+            # 3. Dla każdego użytkownika osobna instancja (ON/OFF)
+            r3 = ctk.CTkFrame(add_form, fg_color="transparent"); r3.pack(fill="x", padx=10, pady=3)
+            ctk.CTkSwitch(r3, text="3. Dla każdego użytkownika osobna instancja (ON / OFF)", variable=opt_user_inst).pack(side="left")
+
+            # 4. Przypisywanie guzików aplikacji pod komendy
+            ctk.CTkLabel(add_form, text="4. Przypisz guziki aplikacji pod komendy (widmowe podpowiedzi jak w MC):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=10, pady=(6, 2))
+            r4 = ctk.CTkFrame(add_form, fg_color="transparent"); r4.pack(fill="x", padx=10, pady=2)
+            ctk.CTkOptionMenu(r4, variable=cmd_btn_var, values=list(self.buttons_registry.keys()), width=150).pack(side="left", padx=(0, 6))
+            new_cmd_box = ctk.CTkEntry(r4, placeholder_text="Wpisz komendę aktywującą (np. /build, /gra, /audyt)...")
+            new_cmd_box.pack(side="left", fill="x", expand=True, padx=4)
+            def _bind_now():
+                c_str = new_cmd_box.get().strip()
+                if not c_str: return
+                if not c_str.startswith("/"): c_str = "/" + c_str
+                temp_cmd_map[c_str] = cmd_btn_var.get()
+                new_cmd_box.delete(0, "end")
+                cmd_list_lbl.configure(text="Przypisane komendy: " + ", ".join([f"{k} ➔ [{v}]" for k, v in temp_cmd_map.items()]))
+            ctk.CTkButton(r4, text="➕ Przypisz", width=90, command=_bind_now).pack(side="right", padx=(4, 0))
+            cmd_list_lbl.pack(anchor="w", padx=10, pady=4)
+
+            ctk.CTkButton(add_form, text="💾 Zapisz konfigurację Webhooka", fg_color="#16a34a", command=save_new_wh).pack(pady=8)
+            add_form.pack(after=top_wh, fill="x", padx=15, pady=6)
+
+        ctk.CTkButton(top_wh, text="➕ Dodaj nowy", fg_color="#16a34a", command=lambda: open_wh_form(None)).pack(side="right", padx=4)
+
+        wh_scroll = ctk.CTkScrollableFrame(t_whk)
+        wh_scroll.pack(fill="both", expand=True, padx=15, pady=6)
+
+        def render_wh_list():
+            for ch in wh_scroll.winfo_children(): ch.destroy()
+            cur_t = wh_type_var.get()
+            lst = list(load_config().get("webhooks", []))
+            filtered = [(i, x) for i, x in enumerate(lst) if x.get("type") == cur_t]
+            if not filtered:
+                ctk.CTkLabel(wh_scroll, text=f"Brak kanałów {cur_t}. Kliknij '➕ Dodaj nowy' powyżej.").pack(pady=20); return
+            for real_idx, item in filtered:
+                row = ctk.CTkFrame(wh_scroll); row.pack(fill="x", pady=4, padx=4)
+                c_cnt = len(item.get("cmd_map", {}))
+                inst_s = "ON" if item.get("separate_instances") else "OFF"
+                summary = f"🔔 {item.get('name')} | Powiadom: {'TAK' if item.get('notify_done') else 'NIE'} | Czat AI: {'TAK' if item.get('ai_chat') else 'NIE'} | Instancje: {inst_s} | Komendy: {c_cnt}"
+                ctk.CTkLabel(row, text=summary, font=ctk.CTkFont(weight="bold")).pack(side="left", padx=10, pady=8)
+                ctk.CTkButton(row, text="🗑️", width=36, fg_color="#b91c1c", command=lambda idx=real_idx: (lst.pop(idx), save_config({"webhooks": lst}), render_wh_list())).pack(side="right", padx=4)
+                ctk.CTkButton(row, text="✏️ Edytuj", width=75, fg_color="#0284c7", command=lambda idx=real_idx: open_wh_form(idx)).pack(side="right", padx=4)
+                ctk.CTkButton(row, text="🔔 Testuj", width=70, command=lambda it=item: (notifications.send_discord_webhook(it.get("url", ""), "🔔 Test Discord z AiConnect!") if it["type"] == "Discord" else notifications.send_whatsapp_msg(it.get("phone", ""), it.get("apikey", ""), "🔔 Test WhatsApp z AiConnect!"), messagebox.showinfo("Test", "Wysłano powiadomienie!"))).pack(side="right", padx=4)
+
+        render_wh_list()
+
+        f = {}
+        for lbl, k in [("Adres Ollamy:", "ollama_url"), ("Token GitHub:", "github_token"), ("MAC Serwera (WoL):", "server_mac"), ("Podpis:", "user_name"), ("Kontekst (num_ctx):", "num_ctx")]:
+            ctk.CTkLabel(t_eng, text=lbl).pack(anchor="w", padx=15, pady=(3,0))
+            e = ctk.CTkEntry(t_eng); e.insert(0, str(c.get(k, ""))); e.pack(fill="x", padx=15); f[k] = e
+        ctk.CTkButton(t_eng, text="💾 Zapisz ustawienia silnika", command=lambda: (save_config({k: e.get().strip() for k, e in f.items()}), self.refresh_models(), messagebox.showinfo("OK", "Zapisano!"))).pack(pady=10)
+        pe = ctk.CTkEntry(t_oll, placeholder_text="qwen3-coder:30b"); pe.pack(fill="x", padx=15, pady=10)
+        ctk.CTkButton(t_oll, text="⬇ Pobierz model", command=lambda: threading.Thread(target=lambda: (engine.pull_ollama_model(pe.get()), self.after(0, self.refresh_models)), daemon=True).start()).pack(pady=6)
+        ab = ctk.CTkTextbox(t_app); ab.pack(fill="both", expand=True, padx=15, pady=8); ab.insert("1.0", "\n".join(c.get("allowed_apps", [])))
+        ctk.CTkButton(t_app, text="➕ Dodaj aplikację (.exe)", command=lambda: (ab.insert("end", "\n"+(filedialog.askopenfilename() or "")), save_config({"allowed_apps": [x.strip() for x in ab.get("1.0","end-1c").splitlines() if x.strip()]}))).pack(pady=6)
+        title_e = ctk.CTkEntry(t_thm); title_e.insert(0, c.get("app_title", "")); title_e.pack(fill="x", padx=15, pady=8)
+        ctk.CTkButton(t_thm, text="🎨 Zmień kolor tła", command=lambda: (res := colorchooser.askcolor()) and res[1] and (save_config({"c_bg": res[1]}), self.configure(fg_color=res[1]))).pack(fill="x", padx=15, pady=4)
+        ctk.CTkButton(t_thm, text="🎨 Zmień kolor przycisków", command=lambda: (res := colorchooser.askcolor()) and res[1] and (save_config({"c_btn": res[1]}), self.apply_custom_theme())).pack(fill="x", padx=15, pady=4)
+        ctk.CTkButton(t_thm, text="💾 Zapisz nazwę okna", command=lambda: (save_config({"app_title": title_e.get().strip()}), self.title(title_e.get().strip()))).pack(pady=8)
+
+    def on_set_awake(self, choice):
+        m_map = {"Stop": 0, "15 min": 15, "30 min": 30, "1 h": 60, "12 h": 720, "24 h": 1440}
+        if choice == "Custom":
+            val = ctk.CTkInputDialog(text="Podaj czas aktywności komputera w minutach:", title="Custom Czas").get_input()
+            mins = int(val) if val and val.isdigit() else 0
+        else:
+            mins = m_map.get(choice, 0)
+        power_and_hooks.set_keep_awake(mins)
+        self.awake_var.set(f"⏳ {choice}" if mins > 0 else "⏳ Aktywność: Stop")
+
+    def _get_all_webhook_commands(self) -> dict:
+        cmds = {}
+        for wh in load_config().get("webhooks", []):
+            for cmd, btn_key in wh.get("cmd_map", {}).items():
+                if cmd.strip():
+                    cmds[cmd.strip()] = btn_key
+        return cmds
+
+    def _on_chat_type(self, event=None):
+        txt_in = self.msg_entry.get().strip()
+        if txt_in.startswith("/"):
+            cmds = self._get_all_webhook_commands()
+            matches = [f"👻 {c}  ➔  Uruchamia guzik: [{b}]" for c, b in cmds.items() if c.startswith(txt_in)]
+            if not matches and cmds:
+                matches = [f"👻 {c}  ➔  Guzik: [{b}]" for c, b in cmds.items()]
+            if matches:
+                self.ghost_lbl.configure(text="Podpowiedzi komend (wciśnij Enter aby aktywować):\n" + "\n".join(matches[:5]))
+                self.ghost_frame.pack(before=self.msg_entry.master, fill="x", padx=8, pady=(0, 4))
+                return
+        self.ghost_frame.pack_forget()
+
     def apply_custom_theme(self):
-        c = self.cfg; self.title(c.get("app_title", "⚡ AI Studio")); self._apply_window_icon()
+        c = load_config(); self.title(c.get("app_title", "⚡ AI Studio"))
         if c.get("c_bg"): self.configure(fg_color=c["c_bg"])
-        if c.get("c_topbar"): self.top_bar.configure(fg_color=c["c_topbar"])
-        if c.get("c_chat"): self.chat_box.configure(fg_color=c["c_chat"])
-        if c.get("c_editor"): self.code_editor.configure(fg_color=c["c_editor"])
-        bg_img = c.get("bg_image", "").strip()
-        if bg_img and Path(bg_img).exists():
-            try:
-                pil_im = Image.open(bg_img)
-                self.bg_photo = ctk.CTkImage(light_image=pil_im, dark_image=pil_im, size=(1920, 1080)); self.bg_label.configure(image=self.bg_photo)
-            except Exception: pass
-        else: self.bg_label.configure(image=None)
-        base_btn, custom_btns, lbls = c.get("c_btn", ""), c.get("btn_colors", {}), c.get("btn_labels", {})
-        for key, btn in self.buttons_registry.items():
-            col = custom_btns.get(key) or base_btn
-            if col: btn.configure(fg_color=col)
-            if key in lbls and lbls[key]: btn.configure(text=lbls[key])
+        if c.get("c_btn"):
+            for b in self.buttons_registry.values(): b.configure(fg_color=c["c_btn"])
 
     def refresh_models(self):
         threading.Thread(target=lambda: self.after(0, lambda: self._apply_models(*engine.fetch_models())), daemon=True).start()
-
     def _apply_models(self, ok, models):
         self.status_lbl.configure(text=f"🟢 Ollama ({len(models)})" if ok and models else "🔴 Brak Ollamy", text_color="#4ade80" if ok and models else "#f87171")
         self.model_menu.configure(values=models if models else ["Brak połączenia"])
@@ -129,18 +459,31 @@ class AIStudioApp(ctk.CTk):
         self.chat_box.see("end"); self.chat_box.configure(state="disabled")
 
     def send_message(self):
+        power_and_hooks.reset_idle_timer()
         msg, model = self.msg_entry.get().strip(), self.model_var.get()
-        if not msg or not self.current_pid or model == "Brak połączenia": return
-        self.msg_entry.delete(0, "end"); self.send_btn.configure(state="disabled", text="⏳...")
+        self.ghost_frame.pack_forget()
+        cmds = self._get_all_webhook_commands()
+        if msg in cmds:
+            self.msg_entry.delete(0, "end")
+            btn_key = cmds[msg]
+            if btn_key in self.buttons_registry:
+                self.buttons_registry[btn_key].invoke()
+                messagebox.showinfo("Komenda wykonana", f"Aktywowano guzik [{btn_key}] komendą {msg}!")
+            return
+        if not msg or not self.current_pid: return
+        if "Brak" in model or "🔴" in self.status_lbl.cget("text"):
+            messagebox.showwarning("Brak połączenia z Ollamą", "Serwer Ollama jest nieaktywny (🔴 Brak Ollamy). Wybudź go lub podłącz i kliknij 🔄!")
+            return
+        self.msg_entry.delete(0, "end"); self.send_btn.configure(state="normal", text="⏳...")
         lmap = {"Auto":"auto","Polski":"pl","Angielski":"en","Amerykanski":"us","Niemiecki":"de","Hiszpanski":"es"}
         lang, net = lmap.get(self.lang_var.get(), "auto"), self.net_var.get()
         self.chat_box.configure(state="normal"); self.chat_box.insert("end", f"{self.cfg.get('user_name','Ty')}:\n{msg}\n⏳ AI pracuje...\n" + "-"*60 + "\n"); self.chat_box.see("end"); self.chat_box.configure(state="disabled")
         def work():
             try:
                 meta = engine.send_chat_message(self.current_pid, msg, model, lang, net)
-                self.after(0, lambda: (self.send_btn.configure(state="normal", text=self.cfg.get("btn_labels",{}).get("send","WYŚLIJ")), self.render_chat(meta.get("history", [])), self.refresh_workspace()))
+                self.after(0, lambda: (self.send_btn.configure(state="normal", text="WYŚLIJ"), self.render_chat(meta.get("history", [])), self.refresh_workspace()))
             except Exception as e:
-                self.after(0, lambda: (self.send_btn.configure(state="normal", text=self.cfg.get("btn_labels",{}).get("send","WYŚLIJ")), messagebox.showerror("Błąd AI", str(e))))
+                self.after(0, lambda: (self.send_btn.configure(state="normal", text="WYŚLIJ"), messagebox.showerror("Błąd AI", str(e))))
         threading.Thread(target=work, daemon=True).start()
 
     def refresh_workspace(self):
@@ -168,281 +511,36 @@ class AIStudioApp(ctk.CTk):
         engine.git_commit(pd, f"Edycja: {rel}"); self.refresh_workspace(); messagebox.showinfo("Zapisano", f"Zapisano {rel}")
 
     def import_repo_folder(self):
-        if not self.current_pid: return
-        fld = filedialog.askdirectory(title="Wybierz folder jako repozytorium")
-        if fld: engine.import_folder_as_repo(self.current_pid, fld); self.refresh_workspace()
-
+        fld = filedialog.askdirectory()
+        if fld and self.current_pid: engine.import_folder_as_repo(self.current_pid, fld); self.refresh_workspace()
     def create_folder(self):
-        fld = ctk.CTkInputDialog(text="Ścieżka folderu:", title="Nowy Folder").get_input()
-        if fld and self.current_pid:
-            pd = WORKSPACES_DIR / self.current_pid; t = pd / fld.strip().lstrip("/\\"); t.mkdir(parents=True, exist_ok=True); (t/".gitkeep").touch()
-            engine.git_commit(pd, f"Folder: {fld}"); self.refresh_workspace()
-
+        fld = ctk.CTkInputDialog(text="Ścieżka folderu:", title="Folder").get_input()
+        if fld and self.current_pid: pd = WORKSPACES_DIR / self.current_pid; t = pd / fld.strip().lstrip("/\\"); t.mkdir(parents=True, exist_ok=True); (t/".gitkeep").touch(); engine.git_commit(pd, f"Folder: {fld}"); self.refresh_workspace()
     def create_file(self):
-        fn = ctk.CTkInputDialog(text="Ścieżka pliku:", title="Nowy Plik").get_input()
-        if fn and self.current_pid:
-            pd = WORKSPACES_DIR / self.current_pid; t = pd / fn.strip().lstrip("/\\"); t.parent.mkdir(parents=True, exist_ok=True); t.write_text("", encoding="utf-8")
-            engine.git_commit(pd, f"Plik: {fn}"); self.refresh_workspace(); self.file_var.set(fn.strip().lstrip("/\\")); self.load_editor_file(fn.strip().lstrip("/\\"))
-
+        fn = ctk.CTkInputDialog(text="Ścieżka pliku:", title="Plik").get_input()
+        if fn and self.current_pid: pd = WORKSPACES_DIR / self.current_pid; t = pd / fn.strip().lstrip("/\\"); t.parent.mkdir(parents=True, exist_ok=True); t.write_text("", encoding="utf-8"); engine.git_commit(pd, f"Plik: {fn}"); self.refresh_workspace(); self.file_var.set(fn.strip().lstrip("/\\")); self.load_editor_file(fn.strip().lstrip("/\\"))
     def upload_file(self):
         src = filedialog.askopenfilename()
-        if src and self.current_pid:
-            dest = WORKSPACES_DIR / self.current_pid / Path(src).name; shutil.copy2(src, dest)
-            meta = engine.load_project(self.current_pid); meta["history"].append({"role":"user","content":f"📤 Wgrano: {dest.name}","files":[dest.name]}); engine.save_project(self.current_pid, meta)
-            self.render_chat(meta["history"]); self.refresh_workspace()
-
+        if src and self.current_pid: dest = WORKSPACES_DIR / self.current_pid / Path(src).name; shutil.copy2(src, dest); meta = engine.load_project(self.current_pid); meta["history"].append({"role":"user","content":f"📤 Wgrano: {dest.name}","files":[dest.name]}); engine.save_project(self.current_pid, meta); self.render_chat(meta["history"]); self.refresh_workspace()
     def export_single_file(self):
         rel = self.file_var.get()
-        if self.current_pid and not rel.startswith("--"):
-            src = WORKSPACES_DIR / self.current_pid / rel; dst = filedialog.asksaveasfilename(initialfile=src.name)
-            if dst: shutil.copy2(src, dst)
-
+        if self.current_pid and not rel.startswith("--"): src = WORKSPACES_DIR / self.current_pid / rel; dst = filedialog.asksaveasfilename(initialfile=src.name); dst and shutil.copy2(src, dst)
     def on_restore_git(self, lbl):
         for c in self.git_commits:
-            if f"[{c['hash']}]" in lbl and messagebox.askyesno("Git", f"Przywrócić wersję {c['hash']}?"):
-                engine.restore_git_version(self.current_pid, c["hash"]); self.refresh_workspace(); self.load_editor_file(self.file_var.get()); break
-
+            if f"[{c['hash']}]" in lbl and messagebox.askyesno("Git", f"Przywrócić {c['hash']}?"): engine.restore_git_version(self.current_pid, c["hash"]); self.refresh_workspace(); self.load_editor_file(self.file_var.get()); break
     def export_zip(self):
-        if self.git_commits:
-            h = self.git_commits[0]["hash"]; dst = filedialog.asksaveasfilename(initialfile=f"projekt_{h}.zip", defaultextension=".zip")
-            if dst: engine.export_git_zip(self.current_pid, h, dst); messagebox.showinfo("ZIP", "Zapisano paczkę!")
-
+        if self.git_commits: h = self.git_commits[0]["hash"]; dst = filedialog.asksaveasfilename(initialfile=f"projekt_{h}.zip", defaultextension=".zip"); dst and (engine.export_git_zip(self.current_pid, h, dst), messagebox.showinfo("ZIP", "Zapisano!"))
     def run_build(self):
-        if self.current_pid: threading.Thread(target=lambda: self.after(0, lambda: self._build_done()), daemon=True).start()
-    def _build_done(self):
-        try: art = engine.build_project(self.current_pid); self.refresh_workspace(); messagebox.showinfo("Build", f"Skompilowano: {art}")
-        except Exception as e: messagebox.showerror("Build Błąd", str(e))
-
-    def open_github_dialog(self):
-        if not self.current_pid: return
-        w = ctk.CTkToplevel(self); w.title("🐙 Integracja z kontem GitHub"); w.geometry("500x360"); w.grab_set()
-        meta = engine.load_project(self.current_pid)
-        ctk.CTkLabel(w, text="Podpięte repozytorium tego projektu (każda sprawdzona wersja ✅ trafia tu automatycznie):").pack(anchor="w", padx=15, pady=(10, 2))
-        u = ctk.CTkEntry(w, placeholder_text="https://github.com")
-        u.insert(0, meta.get("github_repo", "")); u.pack(fill="x", padx=15, pady=4)
-
-        def save_link():
-            meta["github_repo"] = u.get().strip(); engine.save_project(self.current_pid, meta)
-            messagebox.showinfo("Zapisano", "Podpięto repozytorium pod projekt!")
-
-        ctk.CTkButton(w, text="🔗 Zapisz powiązanie z projektem", command=save_link).pack(fill="x", padx=15, pady=4)
-
-        ctk.CTkLabel(w, text="Lub utwórz zupełnie nowe repozytorium na Twoim koncie GitHub:").pack(anchor="w", padx=15, pady=(12, 2))
-        new_r = ctk.CTkEntry(w, placeholder_text="Nazwa nowego repozytorium (np. moj-projekt-ai)"); new_r.pack(fill="x", padx=15, pady=4)
-        priv_var = ctk.BooleanVar(value=True)
-        ctk.CTkCheckBox(w, text="Repozytorium prywatne (Private)", variable=priv_var).pack(anchor="w", padx=15, pady=2)
-
-        def create_and_push():
-            try:
-                url = deploy.github_create_repo(new_r.get(), priv_var.get())
-                u.delete(0, "end"); u.insert(0, url)
-                meta["github_repo"] = url; engine.save_project(self.current_pid, meta)
-                deploy.github_push_verified_version(self.current_pid, url, "v1.0-init")
-                messagebox.showinfo("Sukces", f"Utworzono repozytorium i wysłano pliki:\n{url}")
-            except Exception as e: messagebox.showerror("Błąd GitHub", str(e))
-
-        ctk.CTkButton(w, text="✨ Utwórz nowe repo na GitHub i wyślij projekt", fg_color="#15803d", command=create_and_push).pack(fill="x", padx=15, pady=8)
-
-        b_row = ctk.CTkFrame(w, fg_color="transparent"); b_row.pack(fill="x", padx=15, pady=4)
-        ctk.CTkButton(b_row, text="⬇ Pobierz zmiany (Pull)", command=lambda: (engine.github_sync(self.current_pid, u.get(), load_config().get("github_token",""), "pull"), self.refresh_workspace(), messagebox.showinfo("OK", "Pobrano!"))).pack(side="left", expand=True, padx=4)
-        ctk.CTkButton(b_row, text="⬆ Wyślij teraz (Push)", command=lambda: (deploy.github_push_verified_version(self.current_pid, u.get()), messagebox.showinfo("OK", "Wysłano na GitHub!"))).pack(side="right", expand=True, padx=4)
-
-    def open_audit_window(self):
-        if not self.current_pid: return
-        w = ctk.CTkToplevel(self); w.title("🔍 Audyt Kodu"); w.geometry("520x440"); w.grab_set()
-        mv = ctk.StringVar(value=self.model_var.get()); ctk.CTkOptionMenu(w, variable=mv, values=self.model_menu.cget("values")).pack(fill="x", padx=15, pady=8)
-        lv = ctk.StringVar(value="1: Składnia i biblioteki"); ctk.CTkOptionMenu(w, variable=lv, values=["1: Składnia i biblioteki","2: Całe wyrażenia i logika","3: Działanie + zgodność z promptem"]).pack(fill="x", padx=15, pady=4)
-        sc = ctk.StringVar(value="Cały projekt"); ctk.CTkOptionMenu(w, variable=sc, values=["Cały projekt","Tylko plik z edytora"]).pack(fill="x", padx=15, pady=4)
-        pr = ctk.CTkEntry(w, placeholder_text="Prompt celu..."); pr.pack(fill="x", padx=15, pady=4)
-        rb = ctk.CTkTextbox(w); rb.pack(fill="both", expand=True, padx=15, pady=6)
-        def run():
-            rb.delete("1.0", "end"); rb.insert("1.0", "⏳ Sprawdzanie...")
-            def work():
-                try:
-                    s, up = engine.run_code_audit(self.current_pid, int(lv.get()[0]), mv.get(), self.file_var.get() if sc.get()!="Cały projekt" else "", pr.get())
-                    self.after(0, lambda: (rb.delete("1.0","end"), rb.insert("1.0", f"✅ Poprawiono: {', '.join(up)}\n\n{s}" if up else f"ℹ️ Brak poprawek.\n\n{s}"), self.refresh_workspace(), self.load_editor_file(self.file_var.get())))
-                except Exception as e: self.after(0, lambda: messagebox.showerror("Błąd", str(e)))
-            threading.Thread(target=work, daemon=True).start()
-        ctk.CTkButton(w, text="🚀 Uruchom audyt", command=run).pack(pady=8)
-
-    def open_self_edit_window(self):
-        w = ctk.CTkToplevel(self); w.title("🧬 Self-Edycja + Wbudowany Terminal"); w.geometry("1050x750"); w.grab_set()
-        top = ctk.CTkFrame(w, fg_color="transparent"); top.pack(fill="x", padx=12, pady=6)
-        f_var = ctk.StringVar(value="app_gui.py")
-        ctk.CTkOptionMenu(top, variable=f_var, values=["app_gui.py", "engine.py", "config.py"], command=lambda fn: load_src(fn), width=140).pack(side="left", padx=4)
-        ver_var = ctk.StringVar(value="🕒 Kontrola wersji (0)")
-        ver_menu = ctk.CTkOptionMenu(top, variable=ver_var, values=["🕒 Kontrola wersji (0)"], width=250); ver_menu.pack(side="left", padx=4)
-        def refresh_git():
-            res = subprocess.run(["git", "log", "--pretty=format:%h|%ad|%s", "--date=format:%Y-%m-%d %H:%M", "-n", "30"], cwd=r"C:\AI_System\native_app", capture_output=True, text=True)
-            items = [f"[{l.split('|')[0]}] {l.split('|')[1]} | {l.split('|', 2)[2][:25]}" for l in res.stdout.splitlines() if len(l.split('|')) == 3]
-            ver_menu.configure(values=items or ["🕒 Kontrola wersji (0)"]); ver_var.set(f"🕒 Kontrola wersji ({len(items)})")
-        def restore_ver(lbl):
-            if "[" in lbl:
-                h = lbl.split("[")[1].split("]")[0]
-                if messagebox.askyesno("Kontrola wersji", f"Przywrócić wersję {h}?"):
-                    subprocess.run(["git", "checkout", h, "--", "."], cwd=r"C:\AI_System\native_app", capture_output=True); load_src(f_var.get())
-        ver_menu.configure(command=restore_ver)
-        def save_src():
-            fn = f_var.get(); target = Path(r"C:\AI_System\native_app") / fn
-            engine.git_commit(Path(r"C:\AI_System\native_app"), f"Ręczny zapis {fn}"); target.write_text(ed.get("1.0", "end-1c"), encoding="utf-8"); refresh_git()
-        def restart_app(): w.destroy(); self.destroy(); os.execl(sys.executable, sys.executable, *sys.argv)
-        ctk.CTkButton(top, text="💾 Zapisz", width=80, command=save_src).pack(side="left", padx=4)
-        ctk.CTkButton(top, text="🔄 Restartuj aplikację", fg_color="#15803d", command=restart_app).pack(side="right", padx=4)
-        ai_bar = ctk.CTkFrame(w); ai_bar.pack(fill="x", padx=12, pady=(0, 6))
-        ai_prompt = ctk.CTkEntry(ai_bar, placeholder_text="Co AI ma dopisać lub zmienić w wybranym pliku..."); ai_prompt.pack(side="left", fill="x", expand=True, padx=8, pady=6)
-        ai_btn = ctk.CTkButton(ai_bar, text="🤖 Zmień przez AI", width=140); ai_btn.pack(side="right", padx=8, pady=6)
-        ed = ctk.CTkTextbox(w, font=ctk.CTkFont(family="Consolas", size=12), wrap="none"); ed.pack(fill="both", expand=True, padx=12, pady=(0, 6))
-        term_frame = ctk.CTkFrame(w); term_frame.pack(fill="x", padx=12, pady=(0, 10))
-        term_out = ctk.CTkTextbox(term_frame, height=110, font=ctk.CTkFont(family="Consolas", size=11), fg_color="#050806", text_color="#4ade80"); term_out.pack(fill="x", padx=6, pady=(6, 4))
-        t_bar = ctk.CTkFrame(term_frame, fg_color="transparent"); t_bar.pack(fill="x", padx=6, pady=(0, 6))
-        t_cmd = ctk.CTkEntry(t_bar, placeholder_text="Komenda terminala (np. git status, pip list)..."); t_cmd.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        def run_term():
-            cmd = t_cmd.get().strip()
-            if not cmd: return
-            t_cmd.delete(0, "end"); term_out.insert("end", f"\n> {cmd}\n"); term_out.see("end")
-            def work_t():
-                r = subprocess.run(cmd, cwd=r"C:\AI_System\native_app", shell=True, capture_output=True, text=True)
-                self.after(0, lambda: (term_out.insert("end", ((r.stdout + r.stderr).strip() or "[OK]") + "\n"), term_out.see("end")))
-            threading.Thread(target=work_t, daemon=True).start()
-        t_cmd.bind("<Return>", lambda e: run_term()); ctk.CTkButton(t_bar, text="▶ Wykonaj", width=85, command=run_term).pack(side="right")
-        def load_src(fn):
-            t = Path(r"C:\AI_System\native_app") / fn; ed.delete("1.0", "end")
-            if t.exists(): ed.insert("1.0", t.read_text(encoding="utf-8"))
-        def run_ai_mod():
-            inst, model = ai_prompt.get().strip(), self.model_var.get()
-            if not inst or model == "Brak połączenia": return
-            ai_btn.configure(state="disabled", text="⏳ AI pisze...")
-            def work():
-                try:
-                    nc = engine.ai_self_edit_code(f_var.get(), inst, model)
-                    self.after(0, lambda: (ai_btn.configure(state="normal", text="🤖 Zmień przez AI"), ed.delete("1.0", "end"), ed.insert("1.0", nc), refresh_git(), messagebox.showinfo("Sukces", "AI zaktualizowało kod!")))
-                except Exception as e: self.after(0, lambda: (ai_btn.configure(state="normal", text="🤖 Zmień przez AI"), messagebox.showerror("Błąd", str(e))))
-            threading.Thread(target=work, daemon=True).start()
-        ai_btn.configure(command=run_ai_mod); load_src("app_gui.py"); refresh_git()
-
-    def open_gui_agent_window(self):
-        if not self.current_pid: return
-        w = ctk.CTkToplevel(self); w.title("🖱️ Uniwersalny Agent GUI (Sterowanie Programami)"); w.geometry("540x420"); w.grab_set()
-        apps = load_config().get("allowed_apps", [])
-        ctk.CTkLabel(w, text="Wybierz aplikację z listy (dodane w Ustawieniach -> Aplikacje AI):").pack(anchor="w", padx=15, pady=(10, 2))
-        app_var = ctk.StringVar(value=apps[0] if apps else "Brak (użyj obecnego okna)")
-        ctk.CTkOptionMenu(w, variable=app_var, values=apps + ["Brak (użyj obecnego okna)"]).pack(fill="x", padx=15)
-
-        ctk.CTkLabel(w, text="Model wizyjny Ollama (np. qwen2.5vl:7b lub llama3.2-vision):").pack(anchor="w", padx=15, pady=(8, 2))
-        mv = ctk.StringVar(value=self.model_var.get())
-        ctk.CTkOptionMenu(w, variable=mv, values=self.model_menu.cget("values")).pack(fill="x", padx=15)
-
-        ctk.CTkLabel(w, text="Opisz zadanie, które AI ma wykonać w tym programie:").pack(anchor="w", padx=15, pady=(8, 2))
-        task_e = ctk.CTkEntry(w, placeholder_text="Np. Utwórz nowy element, kliknij Eksportuj lub zatwierdź zmiany...")
-        task_e.pack(fill="x", padx=15)
-
-        log_box = ctk.CTkTextbox(w, height=140); log_box.pack(fill="both", expand=True, padx=15, pady=8)
-        run_b = ctk.CTkButton(w, text="▶ Uruchom Agenta GUI (Ruch myszy w róg przerywa)")
-        run_b.pack(pady=(0, 10))
-
-        def start_gui():
-            exe = "" if app_var.get().startswith("Brak") else app_var.get()
-            tsk = task_e.get().strip()
-            if not tsk: return
-            run_b.configure(state="disabled", text="⏳ Agent działa na ekranie...")
-            log_box.delete("1.0", "end"); log_box.insert("1.0", "⏳ Uruchamianie i analiza ekranu...\n")
-            def work():
-                try:
-                    res = gui_agent.execute_gui_task(self.current_pid, exe, tsk, mv.get())
-                    self.after(0, lambda: (run_b.configure(state="normal", text="▶ Uruchom Agenta GUI"), log_box.insert("end", res), self.refresh_workspace()))
-                except Exception as e:
-                    self.after(0, lambda: (run_b.configure(state="normal", text="▶ Uruchom Agenta GUI"), messagebox.showerror("Błąd Agenta GUI", str(e))))
-            threading.Thread(target=work, daemon=True).start()
-        run_b.configure(command=start_gui)
-
+        if self.current_pid: threading.Thread(target=lambda: self.after(0, lambda: messagebox.showinfo("Build", engine.build_project_with_autofix(self.current_pid, self.model_var.get()))), daemon=True).start()
     def wake_server_action(self):
-        c = load_config()
-        mac = c.get("server_mac", "").strip()
-        if not mac:
-            return messagebox.showwarning("Brak adresu MAC", "Wpisz adres MAC karty sieciowej serwera w Ustawieniach -> Silnik AI!")
-        try:
-            deploy.wake_on_lan(mac, c.get("server_broadcast", "255.255.255.255"))
-            messagebox.showinfo("Wake-on-LAN", f"Wysłano magiczny pakiet wybudzający z hibernacji na adres MAC: {mac}!")
-        except Exception as e:
-            messagebox.showerror("Błąd WoL", str(e))
-
-    def open_publish_window(self):
-        if not self.current_pid: return
-        w = ctk.CTkToplevel(self); w.title("🚀 Publikacja Projektu na Hosting"); w.geometry("520x420"); w.grab_set()
-        tabs = ctk.CTkTabview(w); tabs.pack(fill="both", expand=True, padx=12, pady=12)
-        t_net, t_ftp = tabs.add("🌐 Netlify (Darmowy Hosting WWW)"), tabs.add("📡 Własny Hosting / FTP")
-
-        ctk.CTkLabel(t_net, text="Token API Netlify (Personal Access Token):").pack(anchor="w", padx=10, pady=(8, 2))
-        nt_tok = ctk.CTkEntry(t_net, show="*"); nt_tok.pack(fill="x", padx=10)
-        ctk.CTkLabel(t_net, text="Site ID (opcjonalnie, jeśli aktualizujesz istniejącą stronę):").pack(anchor="w", padx=10, pady=(8, 2))
-        nt_site = ctk.CTkEntry(t_net); nt_site.pack(fill="x", padx=10)
-        nt_res = ctk.CTkEntry(t_net, placeholder_text="Tutaj pojawi się publiczny link HTTPS..."); nt_res.pack(fill="x", padx=10, pady=10)
-        def pub_netlify():
-            try:
-                url = deploy.deploy_to_netlify(self.current_pid, nt_tok.get(), nt_site.get())
-                nt_res.delete(0, "end"); nt_res.insert(0, url)
-                messagebox.showinfo("Opublikowano!", f"Strona dostępna pod adresem:\n{url}")
-            except Exception as e: messagebox.showerror("Błąd Netlify", str(e))
-        ctk.CTkButton(t_net, text="🚀 Opublikuj na Netlify", fg_color="#0d9488", command=pub_netlify).pack(pady=6)
-
-        fh = ctk.CTkEntry(t_ftp, placeholder_text="Host FTP (np. ftp.twojadomena.pl)"); fh.pack(fill="x", padx=10, pady=4)
-        fu = ctk.CTkEntry(t_ftp, placeholder_text="Użytkownik FTP"); fu.pack(fill="x", padx=10, pady=4)
-        fp = ctk.CTkEntry(t_ftp, placeholder_text="Hasło FTP", show="*"); fp.pack(fill="x", padx=10, pady=4)
-        fd = ctk.CTkEntry(t_ftp, placeholder_text="Katalog zdalny (np. /htdocs lub /public_html)"); fd.insert(0, "/htdocs"); fd.pack(fill="x", padx=10, pady=4)
-        def pub_ftp():
-            try:
-                deploy.deploy_to_ftp(self.current_pid, fh.get(), fu.get(), fp.get(), fd.get())
-                messagebox.showinfo("FTP Sukces", "Wszystkie pliki projektu wysłane na hosting!")
-            except Exception as e: messagebox.showerror("Błąd FTP", str(e))
-        ctk.CTkButton(t_ftp, text="📤 Wyślij pliki na hosting FTP", command=pub_ftp).pack(pady=8)
-
-    def open_settings_window(self):
-        w = ctk.CTkToplevel(self); w.title("🎨 Kreator Motywów, Ikona, Nazwy i Silnik"); w.geometry("680x720"); w.grab_set()
-        tabs = ctk.CTkTabview(w); tabs.pack(fill="both", expand=True, padx=12, pady=12)
-        t_thm, t_lbl, t_eng, t_oll, t_app = tabs.add("🎨 Kreator Theme"), tabs.add("🏷️ Ikona i Nazwy"), tabs.add("⚙️ Silnik AI"), tabs.add("🦙 Ollama"), tabs.add("🖥️ Aplikacje AI")
-        c = load_config()
-        cols_state = {"c_bg": c.get("c_bg", "#111827"), "c_btn": c.get("c_btn", "#2563eb"), "c_chat": c.get("c_chat", "#0f172a"), "c_editor": c.get("c_editor", "#090d16"), "c_topbar": c.get("c_topbar", "#1e293b")}
-        btn_cols = dict(c.get("btn_colors", {})); bg_img_var = ctk.StringVar(value=c.get("bg_image", ""))
-        def pick_col(key, btn_widget):
-            res = colorchooser.askcolor(color=cols_state[key])
-            if res[1]: cols_state[key] = res[1]; btn_widget.configure(fg_color=res[1], text=f"{key}: {res[1]}")
-        ctk.CTkLabel(t_thm, text="Tryb 1/2 (Globalny): Kolor tła i przycisków:").pack(anchor="w", padx=10, pady=(6, 2))
-        b1 = ctk.CTkButton(t_thm, text=f"1. Tło: {cols_state['c_bg']}", fg_color=cols_state["c_bg"], command=lambda: pick_col("c_bg", b1)); b1.pack(fill="x", padx=10, pady=3)
-        b2 = ctk.CTkButton(t_thm, text=f"2. Przyciski: {cols_state['c_btn']}", fg_color=cols_state["c_btn"], command=lambda: pick_col("c_btn", b2)); b2.pack(fill="x", padx=10, pady=3)
-        ctk.CTkButton(t_thm, text="🖼️ Zdjęcie na tło", command=lambda: bg_img_var.set(filedialog.askopenfilename(filetypes=[("Obrazy", "*.png;*.jpg")]) or bg_img_var.get())).pack(fill="x", padx=10, pady=4)
-        ctk.CTkEntry(t_thm, textvariable=bg_img_var).pack(fill="x", padx=10, pady=2)
-        b3 = ctk.CTkButton(t_thm, text=f"3. Czat: {cols_state['c_chat']}", fg_color=cols_state["c_chat"], command=lambda: pick_col("c_chat", b3)); b3.pack(fill="x", padx=10, pady=2)
-        b4 = ctk.CTkButton(t_thm, text=f"4. Edytor: {cols_state['c_editor']}", fg_color=cols_state["c_editor"], command=lambda: pick_col("c_editor", b4)); b4.pack(fill="x", padx=10, pady=2)
-        b5 = ctk.CTkButton(t_thm, text=f"5. Pasek górny: {cols_state['c_topbar']}", fg_color=cols_state["c_topbar"], command=lambda: pick_col("c_topbar", b5)); b5.pack(fill="x", padx=10, pady=2)
-        sel_btn_var = ctk.StringVar(value="send"); ctk.CTkOptionMenu(t_thm, variable=sel_btn_var, values=list(self.buttons_registry.keys())).pack(fill="x", padx=10, pady=(8, 2))
-        ctk.CTkButton(t_thm, text="🎨 Kolor dla wybranego przycisku", command=lambda: (res := colorchooser.askcolor()) and res[1] and btn_cols.update({sel_btn_var.get(): res[1]})).pack(fill="x", padx=10, pady=3)
-        title_e = ctk.CTkEntry(t_lbl); title_e.insert(0, c.get("app_title", "")); title_e.pack(fill="x", padx=10, pady=6)
-        icon_var = ctk.StringVar(value=c.get("app_icon", ""))
-        ctk.CTkButton(t_lbl, text="🖼️ Ikona aplikacji (.ico / .png)", command=lambda: icon_var.set(filedialog.askopenfilename() or icon_var.get())).pack(fill="x", padx=10, pady=4)
-        ctk.CTkEntry(t_lbl, textvariable=icon_var).pack(fill="x", padx=10)
-        lbl_entries = {}
-        for k, v in c.get("btn_labels", {}).items():
-            e = ctk.CTkEntry(t_lbl); e.insert(0, v); e.pack(fill="x", padx=10, pady=2); lbl_entries[k] = e
-        f = {}
-        for lbl, k in [("Adres Ollamy:", "ollama_url"), ("Token GitHub (ghp_...):", "github_token"), ("Adres MAC serwera (Wake-on-LAN):", "server_mac"), ("Adres rozgłoszeniowy WoL (np. 192.168.1.255):", "server_broadcast"), ("Podpis:", "user_name"), ("Czcionka czatu:", "font_size"), ("Temperatura:", "temperature"), ("Kontekst (num_ctx):", "num_ctx")]:
-            ctk.CTkLabel(t_eng, text=lbl).pack(anchor="w", padx=10, pady=(2, 0))
-            e = ctk.CTkEntry(t_eng); e.insert(0, str(c.get(k, ""))); e.pack(fill="x", padx=10); f[k] = e
-        sp = ctk.CTkTextbox(t_eng, height=60); sp.insert("1.0", c.get("custom_system_prompt", "")); sp.pack(fill="x", padx=10, pady=4)
-        pe = ctk.CTkEntry(t_oll, placeholder_text="qwen3-coder:30b"); pe.pack(fill="x", padx=10, pady=10)
-        ps = ctk.CTkLabel(t_oll, text="", text_color="#facc15"); ps.pack(anchor="w", padx=10)
-        ctk.CTkButton(t_oll, text="⬇ Pobierz model", command=lambda: (ps.configure(text="⏳ Pobieranie..."), threading.Thread(target=lambda: (engine.pull_ollama_model(pe.get()), self.after(0, lambda: (ps.configure(text="✅ Pobrano!"), self.refresh_models()))), daemon=True).start())).pack(anchor="w", padx=10, pady=4)
-        dv = ctk.StringVar(value=self.model_var.get()); ctk.CTkOptionMenu(t_oll, variable=dv, values=self.model_menu.cget("values")).pack(fill="x", padx=10, pady=(12, 4))
-        ctk.CTkButton(t_oll, text="🗑️ Usuń model", fg_color="#b91c1c", command=lambda: (engine.delete_ollama_model(dv.get()), self.refresh_models())).pack(anchor="w", padx=10, pady=4)
-        ab = ctk.CTkTextbox(t_app, height=280); ab.pack(fill="both", expand=True, padx=10, pady=8); ab.insert("1.0", "\n".join(c.get("allowed_apps", [])))
-        ctk.CTkButton(t_app, text="➕ Dodaj aplikację (.exe)", command=lambda: ab.insert("end", "\n" + (filedialog.askopenfilename() or ""))).pack(anchor="w", padx=10, pady=4)
-        def save_all():
-            d = {k: e.get().strip() for k, e in f.items()}; d.update(cols_state); d["bg_image"] = bg_img_var.get().strip(); d["btn_colors"] = btn_cols
-            d["app_title"] = title_e.get().strip() or "⚡ AI Studio"; d["app_icon"] = icon_var.get().strip()
-            d["btn_labels"] = {k: e.get().strip() for k, e in lbl_entries.items()}
-            d["custom_system_prompt"] = sp.get("1.0", "end-1c").strip(); d["allowed_apps"] = [x.strip() for x in ab.get("1.0", "end-1c").splitlines() if x.strip()]
-            self.cfg = save_config(d); self.apply_custom_theme(); self.refresh_models(); w.destroy()
-        ctk.CTkButton(t_eng, text="❄️ Hibernuj ten komputer teraz (shutdown /h)", fg_color="#0369a1", command=lambda: deploy.hibernate_local_or_remote()).pack(fill="x", padx=10, pady=4)
-        ctk.CTkButton(w, text="💾 Zapisz i zastosuj wszystko", height=36, command=save_all).pack(pady=8)
+        c = load_config(); mac = c.get("server_mac","").strip()
+        if mac: deploy.wake_on_lan(mac, c.get("server_broadcast","255.255.255.255")); messagebox.showinfo("WoL", f"Wysłano sygnał wybudzenia na {mac}!")
+    def voice_input_action(self):
+        self.msg_entry.delete(0,"end"); self.msg_entry.insert(0,"🎤 Słucham...")
+        threading.Thread(target=lambda: self.after(0, lambda: (self.msg_entry.delete(0,"end"), self.msg_entry.insert(0, voice.listen_once()))), daemon=True).start()
 
 if __name__ == "__main__":
     AIStudioApp().mainloop()
+
+
+

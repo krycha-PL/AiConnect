@@ -1,4 +1,4 @@
-﻿import time, base64, json, subprocess
+import time, base64, json, subprocess
 from io import BytesIO
 from pathlib import Path
 from PIL import ImageGrab

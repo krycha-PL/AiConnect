@@ -1,7 +1,9 @@
-﻿import os, re, json, shutil, zipfile, subprocess, time
+import power_and_hooks
+import os, re, json, shutil, zipfile, subprocess, time
 from pathlib import Path
 import httpx
 from duckduckgo_search import DDGS
+import rag
 from config import WORKSPACES_DIR, VENV_PYTHON, load_config
 
 def get_ollama_base() -> str:
@@ -225,6 +227,7 @@ def send_chat_message(pid: str, message: str, model_name: str, lang: str, use_in
     if gf: git_commit(pd, f"AI: {', '.join(gf)}")
     h.append({"role": "assistant", "content": cr, "files": gf})
     save_project(pid, meta)
+    power_and_hooks.reset_idle_timer()
     return meta
 
 def run_code_audit(pid: str, level: int, model_name: str, target_file: str, original_prompt: str) -> tuple[str, list[str]]:
@@ -300,3 +303,20 @@ def ai_self_edit_code(file_name: str, instruction: str, model_name: str) -> str:
     target.write_text(new_code, encoding="utf-8")
     git_commit(native_dir, f"🧬 AI Self-Edycja ({file_name}): {instruction[:40]}")
     return new_code
+
+
+def build_project_with_autofix(pid: str, model_name: str, max_retries: int = 2) -> str:
+    for attempt in range(max_retries + 1):
+        try:
+            return build_project(pid)
+        except Exception as err:
+            if attempt == max_retries or not model_name or model_name == "Brak połączenia":
+                raise RuntimeError(f"Build nie powiódł się po {attempt + 1} próbach:\n{err}")
+            pd = WORKSPACES_DIR / pid
+            files = [f for f in pd.rglob("*") if f.is_file() and ".git" not in f.parts and f.suffix.lower() in [".java", ".py", ".xml"]]
+            bundle = "".join([f"\n<<<FILE:{str(f.relative_to(pd)).replace(chr(92),'/')}>>>\n{f.read_text(encoding='utf-8', errors='ignore')[:4000]}\n<<<END_FILE>>>\n" for f in files[:6]])
+            prompt = f"Kompilacja zwróciła błąd:\n{err}\n\nNapraw kod w plikach projektu i zwróć poprawione pliki w formacie <<<FILE:sciezka>>>\nkod\n<<<END_FILE>>>:\n{bundle}"
+            resp = httpx.Client(trust_env=False).post(get_ollama_base() + "/api/chat", json={"model": model_name, "messages": [{"role": "user", "content": prompt}], "stream": False, "options": {"temperature": 0.2}}, timeout=None)
+            cr, updated = parse_and_save_files(pd, resp.json().get("message", {}).get("content", ""))
+            if updated:
+                git_commit(pd, f"🔧 Auto-Fix Build (próba {attempt + 1}): {', '.join(updated)}")

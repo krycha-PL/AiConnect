@@ -1,4 +1,4 @@
-﻿import socket, zipfile, ftplib, subprocess
+import socket, zipfile, ftplib, subprocess
 from pathlib import Path
 import httpx
 from config import WORKSPACES_DIR, load_config
