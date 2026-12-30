@@ -1,7 +1,7 @@
-﻿import json
+﻿import sys, json
 from pathlib import Path
 
-BASE_DIR = Path(r"C:\AI_System")
+BASE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(r"C:\AI_System")
 WORKSPACES_DIR = BASE_DIR / "my_projects"
 CONFIG_FILE = BASE_DIR / "native_config.json"
 VENV_PYTHON = str(BASE_DIR / "app" / "venv" / "Scripts" / "python.exe")

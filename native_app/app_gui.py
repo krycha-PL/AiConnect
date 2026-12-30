@@ -4,7 +4,7 @@ from tkinter import filedialog, messagebox, colorchooser
 from PIL import Image, ImageTk
 import customtkinter as ctk
 from config import WORKSPACES_DIR, load_config, save_config
-import engine, deploy
+import engine, deploy, gui_agent
 
 class AIStudioApp(ctk.CTk):
     def __init__(self):
@@ -55,6 +55,7 @@ class AIStudioApp(ctk.CTk):
         self.buttons_registry["github"] = ctk.CTkButton(self.top_bar, text=lbls.get("github", "🐙 GitHub"), width=80, command=self.open_github_dialog); self.buttons_registry["github"].pack(side="left", padx=2)
         self.buttons_registry["publish"] = ctk.CTkButton(self.top_bar, text="🚀 Publikuj", width=85, command=self.open_publish_window); self.buttons_registry["publish"].pack(side="left", padx=2)
         self.buttons_registry["wol"] = ctk.CTkButton(self.top_bar, text="⚡ Wybudź", width=80, fg_color="#d97706", command=self.wake_server_action); self.buttons_registry["wol"].pack(side="left", padx=2)
+        self.buttons_registry["gui_bot"] = ctk.CTkButton(self.top_bar, text="🖱️ Agent GUI", width=90, fg_color="#0284c7", command=self.open_gui_agent_window); self.buttons_registry["gui_bot"].pack(side="left", padx=2)
         self.buttons_registry["settings"] = ctk.CTkButton(self.top_bar, text=lbls.get("settings", "🎨 Ustawienia"), width=105, command=self.open_settings_window); self.buttons_registry["settings"].pack(side="right", padx=(3, 10))
         self.buttons_registry["self_edit"] = ctk.CTkButton(self.top_bar, text=lbls.get("self_edit", "🧬 Self-Edycja"), width=110, fg_color="#7e22ce", command=self.open_self_edit_window); self.buttons_registry["self_edit"].pack(side="right", padx=3)
 
@@ -318,6 +319,41 @@ class AIStudioApp(ctk.CTk):
                 except Exception as e: self.after(0, lambda: (ai_btn.configure(state="normal", text="🤖 Zmień przez AI"), messagebox.showerror("Błąd", str(e))))
             threading.Thread(target=work, daemon=True).start()
         ai_btn.configure(command=run_ai_mod); load_src("app_gui.py"); refresh_git()
+
+    def open_gui_agent_window(self):
+        if not self.current_pid: return
+        w = ctk.CTkToplevel(self); w.title("🖱️ Uniwersalny Agent GUI (Sterowanie Programami)"); w.geometry("540x420"); w.grab_set()
+        apps = load_config().get("allowed_apps", [])
+        ctk.CTkLabel(w, text="Wybierz aplikację z listy (dodane w Ustawieniach -> Aplikacje AI):").pack(anchor="w", padx=15, pady=(10, 2))
+        app_var = ctk.StringVar(value=apps[0] if apps else "Brak (użyj obecnego okna)")
+        ctk.CTkOptionMenu(w, variable=app_var, values=apps + ["Brak (użyj obecnego okna)"]).pack(fill="x", padx=15)
+
+        ctk.CTkLabel(w, text="Model wizyjny Ollama (np. qwen2.5vl:7b lub llama3.2-vision):").pack(anchor="w", padx=15, pady=(8, 2))
+        mv = ctk.StringVar(value=self.model_var.get())
+        ctk.CTkOptionMenu(w, variable=mv, values=self.model_menu.cget("values")).pack(fill="x", padx=15)
+
+        ctk.CTkLabel(w, text="Opisz zadanie, które AI ma wykonać w tym programie:").pack(anchor="w", padx=15, pady=(8, 2))
+        task_e = ctk.CTkEntry(w, placeholder_text="Np. Utwórz nowy element, kliknij Eksportuj lub zatwierdź zmiany...")
+        task_e.pack(fill="x", padx=15)
+
+        log_box = ctk.CTkTextbox(w, height=140); log_box.pack(fill="both", expand=True, padx=15, pady=8)
+        run_b = ctk.CTkButton(w, text="▶ Uruchom Agenta GUI (Ruch myszy w róg przerywa)")
+        run_b.pack(pady=(0, 10))
+
+        def start_gui():
+            exe = "" if app_var.get().startswith("Brak") else app_var.get()
+            tsk = task_e.get().strip()
+            if not tsk: return
+            run_b.configure(state="disabled", text="⏳ Agent działa na ekranie...")
+            log_box.delete("1.0", "end"); log_box.insert("1.0", "⏳ Uruchamianie i analiza ekranu...\n")
+            def work():
+                try:
+                    res = gui_agent.execute_gui_task(self.current_pid, exe, tsk, mv.get())
+                    self.after(0, lambda: (run_b.configure(state="normal", text="▶ Uruchom Agenta GUI"), log_box.insert("end", res), self.refresh_workspace()))
+                except Exception as e:
+                    self.after(0, lambda: (run_b.configure(state="normal", text="▶ Uruchom Agenta GUI"), messagebox.showerror("Błąd Agenta GUI", str(e))))
+            threading.Thread(target=work, daemon=True).start()
+        run_b.configure(command=start_gui)
 
     def wake_server_action(self):
         c = load_config()

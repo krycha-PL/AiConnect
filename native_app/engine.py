@@ -177,16 +177,51 @@ def send_chat_message(pid: str, message: str, model_name: str, lang: str, use_in
     apps_inst = ""
     if allowed_apps:
         apps_inst = "\nMasz dostep do ponizszych lokalnych aplikacji na komputerze uzytkownika (mozesz je uruchamiac i testowac za pomoca subprocess w <<<RUN_PYTHON>>>):\n" + "\n".join([f"- {a}" for a in allowed_apps]) + "\n"
-    si = f"{lmap.get(lang, '')}\n{cfg.get('custom_system_prompt', '')}{apps_inst}\nCreate files using <<<FILE:name.ext>>>\ncontent\n<<<END_FILE>>> or Python generators (PNG, MP3, PDF, STL) using <<<RUN_PYTHON>>>\ncode\n<<<END_PYTHON>>> (or ```code blocks).\n{ctx}".strip()
+    si = (
+        f"{lmap.get(lang, '')}\n{cfg.get('custom_system_prompt', '')}{apps_inst}\n"
+        "ALWAYS respond in valid JSON with this exact schema:\n"
+        '{"message": "your text reply to user", "files": [{"path": "folder/file.ext", "content": "exact file content"}], "run_python": "optional python script to generate binary files like PNG/MP3/PDF/STL"}\n'
+        "Put every generated code or text file inside the 'files' array as a separate object so no characters get broken."
+        + ctx
+    ).strip()
     if use_internet: si += "\n[INTERNET]:\n" + search_web(message)
     msgs = [{"role": "system", "content": si}]
     for m in h:
         if not m.get("content"): continue
         if msgs[-1]["role"] == m["role"]: msgs[-1]["content"] += "\n" + m["content"]
         else: msgs.append({"role": m["role"], "content": m["content"]})
-    resp = httpx.Client(trust_env=False).post(get_ollama_base() + "/api/chat", json={"model": model_name, "messages": msgs, "stream": False, "options": {"temperature": float(cfg.get("temperature", 0.7)), "num_ctx": int(cfg.get("num_ctx", 16384))}}, timeout=None)
+    resp = httpx.Client(trust_env=False).post(get_ollama_base() + "/api/chat", json={"model": model_name, "messages": msgs, "format": "json", "stream": False, "options": {"temperature": float(cfg.get("temperature", 0.7)), "num_ctx": int(cfg.get("num_ctx", 16384))}}, timeout=None)
     if resp.status_code != 200: raise RuntimeError(f"Blad Ollama ({resp.status_code}): {resp.text[:250]}")
-    cr, gf = parse_and_save_files(pd, resp.json().get("message", {}).get("content", ""))
+    raw_content = resp.json().get("message", {}).get("content", "")
+    try:
+        jdata = json.loads(raw_content)
+        cr = jdata.get("message", "")
+        gf = []
+        for fobj in jdata.get("files", []):
+            fn, cnt = fobj.get("path", "").strip(), fobj.get("content", "")
+            if fn:
+                rel = Path(fn.lstrip("/\\"))
+                tf = (pd / rel).resolve()
+                if str(tf).startswith(str(pd.resolve())):
+                    tf.parent.mkdir(parents=True, exist_ok=True)
+                    tf.write_text(cnt, encoding="utf-8")
+                    gf.append(str(rel).replace("\\", "/"))
+        py_code = jdata.get("run_python", "").strip()
+        if py_code:
+            before = set(p.name for p in pd.iterdir() if p.is_file())
+            res_p = subprocess.run([VENV_PYTHON, "-c", py_code], cwd=str(pd), timeout=60, capture_output=True, text=True)
+            gf.extend(list(set(p.name for p in pd.iterdir() if p.is_file()) - before))
+            if (res_p.stdout + res_p.stderr).strip():
+                cr += f"\n\n📺 [LOG]:\n{(res_p.stdout + res_p.stderr).strip()[:1000]}"
+        if len(gf) > 1 or any("/" in x for x in gf):
+            pack = f"paczka_{int(time.time())}.zip"
+            with zipfile.ZipFile(pd / pack, "w") as zf:
+                for item in pd.rglob("*"):
+                    if item.is_file() and item.name != ".project_meta.json" and not item.name.endswith(".zip"):
+                        zf.write(item, arcname=item.relative_to(pd))
+            gf.append(pack)
+    except Exception:
+        cr, gf = parse_and_save_files(pd, raw_content)
     if gf: git_commit(pd, f"AI: {', '.join(gf)}")
     h.append({"role": "assistant", "content": cr, "files": gf})
     save_project(pid, meta)
@@ -199,7 +234,7 @@ def run_code_audit(pid: str, level: int, model_name: str, target_file: str, orig
     if not files: raise RuntimeError("Brak plikow z kodem do audytu.")
     bundle = "".join([f"\n<<<FILE:{str(f.relative_to(pd)).replace(chr(92),'/')}>>>\n{f.read_text(encoding='utf-8', errors='ignore')[:5000]}\n<<<END_FILE>>>\n" for f in files[:8]])
     lmap = {1: "POZIOM 1: Sprawdz bledne komendy, skladnie i biblioteki. Popraw.", 2: "POZIOM 2: Sprawdz komendy w calych wyrazeniach i logice. Popraw.", 3: f"POZIOM 3: Sprawdz skladnie, dzialanie i zgodnosc z promptem: '{original_prompt}'. Popraw."}
-    resp = httpx.Client(trust_env=False).post(get_ollama_base() + "/api/chat", json={"model": model_name, "messages": [{"role": "system", "content": "Niezalezny audytor kodu. Wypisz bledy i zwroc poprawione pliki w <<<FILE:sciezka>>>\ntresc\n<<<END_FILE>>>"}, {"role": "user", "content": f"{lmap.get(level, lmap[1])}\n{bundle}"}], "stream": False, "options": {"temperature": 0.2, "num_ctx": int(cfg.get("num_ctx", 16384))}}, timeout=None)
+    resp = httpx.Client(trust_env=False).post(get_ollama_base() + "/api/chat", json={"model": model_name, "messages": [{"role": "system", "content": "Niezalezny audytor kodu. Wypisz bledy i zwroc poprawione pliki w <<<FILE:sciezka>>>\ntresc\n<<<END_FILE>>>"}, {"role": "user", "content": f"{lmap.get(level, lmap[1])}\n{bundle}"}], "format": "json", "stream": False, "options": {"temperature": 0.2, "num_ctx": int(cfg.get("num_ctx", 16384))}}, timeout=None)
     cr, updated = parse_and_save_files(pd, resp.json().get("message", {}).get("content", ""))
     updated = [u for u in updated if not u.endswith(".zip")]
     if updated: git_commit(pd, f"✅ Audyt AI (P{level}): {', '.join(updated)}")
